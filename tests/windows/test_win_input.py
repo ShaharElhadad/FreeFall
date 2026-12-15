@@ -94,65 +94,66 @@ def test_end_to_end_typing_into_notepad():
         proc.kill()
 
 
-def test_uia_reads_and_fills_a_qt_form():
-    """UI Automation against our own benchmark form: list elements, set a value, invoke.
+FORM_CHILD = r"""
+import json, sys
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from freefall.bench import BenchWindow
+app = QApplication([])
+w = BenchWindow()
+w.show_task("form")
+w.show()
+print(int(w.winId()), flush=True)
+def done():
+    print(json.dumps(w.form.values(), ensure_ascii=False), flush=True)
+    QTimer.singleShot(200, app.quit)
+w.form.submit.clicked.connect(done)
+QTimer.singleShot(45000, app.quit)
+app.exec()
+"""
 
-    A UIA client must not run on the thread that owns the UI it automates (the
-    call would wait on itself), so the queries run on a worker thread while the
-    Qt thread keeps processing events. In the app, the session thread does this.
+
+def test_uia_reads_and_fills_a_form_in_another_process():
+    """UI Automation the way the app uses it: on another process's window.
+
+    The benchmark form runs in a child process; this process lists its
+    elements, fills the Email field with set_value and presses Submit with
+    invoke, then checks what the form received.
     """
-    import threading
+    import json
+    import os
+    import subprocess
     import time
-
-    from PySide6.QtWidgets import QApplication
+    from pathlib import Path
 
     from freefall import uia
-    from freefall.bench import BenchWindow
     from freefall.uia import make_inspector
 
-    app = QApplication.instance() or QApplication([])
-    w = BenchWindow()
-    w.show_task("form")
-    w.show()
-    for _ in range(10):
-        app.processEvents()
-        time.sleep(0.05)
-    hwnd = int(w.winId())
-    out = {}
-
-    def worker():
-        try:
-            insp = make_inspector()
-            out["available"] = insp.available
-            out["why"] = uia.last_error
-            els = []
-            for _ in range(10):  # Qt builds its accessibility tree on first use
-                els = insp.snapshot(hwnd)
-                if els:
-                    break
-                time.sleep(0.3)
-            out["names"] = {(e.role, e.name) for e in els}
-            out["snapshot_error"] = insp.last_error
-            email = next(e for e in els if e.role == "edit" and e.name == "Email")
-            insp.act(email.id, "set_value", "uia@example.com")
-            submit = next(e for e in els if e.role == "button" and e.name == "Submit")
-            insp.act(submit.id, "invoke")
-            out["ok"] = True
-        except Exception as e:  # reported below with the context gathered so far
-            out["error"] = f"{type(e).__name__}: {e}"
-
-    t = threading.Thread(target=worker, daemon=True)
-    t.start()
-    deadline = time.time() + 30
-    while t.is_alive() and time.time() < deadline:
-        app.processEvents()
-        time.sleep(0.02)
-    for _ in range(10):
-        app.processEvents()
-        time.sleep(0.05)
-    assert out.get("available"), out
-    assert ("edit", "Email") in out.get("names", set()) and ("button", "Submit") in out["names"], out
-    assert out.get("ok"), out
-    assert w.form.fields["Email"].text() == "uia@example.com"
-    assert w.form.submitted is not None
-    w.close()
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    root = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    child = subprocess.Popen([sys.executable, "-c", FORM_CHILD], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
+    try:
+        hwnd = int(child.stdout.readline().strip())
+        insp = make_inspector()
+        assert insp.available, uia.last_error
+        els = []
+        for _ in range(20):  # Qt builds its accessibility tree on first use
+            els = insp.snapshot(hwnd)
+            if any(e.name == "Email" for e in els):
+                break
+            time.sleep(0.3)
+        names = {(e.role, e.name) for e in els}
+        assert ("edit", "Email") in names and ("button", "Submit") in names, (names, insp.last_error)
+        email = next(e for e in els if e.role == "edit" and e.name == "Email")
+        insp.act(email.id, "set_value", "uia@example.com")
+        submit = next(e for e in els if e.role == "button" and e.name == "Submit")
+        insp.act(submit.id, "invoke")
+        line = child.stdout.readline().strip()
+        assert line, child.stderr.read()
+        values = json.loads(line)
+        assert values["Email"] == "uia@example.com", values
+    finally:
+        if child.poll() is None:
+            child.kill()
