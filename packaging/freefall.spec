@@ -15,6 +15,7 @@ a = Analysis(
         "win32com.client",
         "pythoncom",
         "PySide6.QtSvg",
+        "comtypes.client",
     ],
     excludes=["tkinter", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore"],
 )

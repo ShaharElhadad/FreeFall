@@ -111,8 +111,10 @@ def test_uia_reads_and_fills_a_qt_form():
     for _ in range(20):
         app.processEvents()
         time.sleep(0.05)
+    from freefall import uia
+
     insp = make_inspector()
-    assert insp.available
+    assert insp.available, uia.last_error
     els = insp.snapshot(int(w.winId()))
     names = {(e.role, e.name) for e in els}
     assert ("edit", "Email") in names and ("button", "Submit") in names

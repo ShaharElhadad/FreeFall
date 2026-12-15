@@ -19,6 +19,7 @@ dependencies = [
     "sounddevice>=0.4.6",
     "keyring>=24",
     "pywin32>=306; sys_platform == 'win32'",
+    "comtypes>=1.4; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

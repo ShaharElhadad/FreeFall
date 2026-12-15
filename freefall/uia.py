@@ -119,12 +119,18 @@ class Inspector:
         return self.get(element_id).rect
 
 
+last_error: Optional[str] = None  # why UI Automation is unavailable, for diagnostics
+
+
 def make_inspector() -> Inspector:
+    global last_error
     if sys.platform == "win32":
         try:
             return WindowsInspector()
-        except Exception:
+        except Exception as e:  # e.g. comtypes missing or UIA blocked
+            last_error = f"{type(e).__name__}: {e}"
             return Inspector()
+    last_error = "UI Automation is only available on Windows"
     return Inspector()
 
 
