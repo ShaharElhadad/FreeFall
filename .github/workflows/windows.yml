@@ -25,15 +25,6 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q --ignore=tests/windows
 
-      - name: Windows input and capture tests
-        run: python -m pytest -q -rs tests/windows
-
-      - name: Self-test (real screen capture and SendInput)
-        run: python -m freefall --selftest
-
-      - name: Scripted benchmark (real input into the benchmark window)
-        run: python -m freefall --benchmark --scripted --timeout 60
-
       - name: Build Freefall.exe
         run: pyinstaller packaging/freefall.spec --noconfirm
 
@@ -47,3 +38,12 @@ jobs:
         with:
           name: Freefall-windows
           path: dist/Freefall
+
+      - name: Windows input and capture tests
+        run: python -m pytest -q -rs -s tests/windows
+
+      - name: Self-test (real screen capture and SendInput)
+        run: python -m freefall --selftest
+
+      - name: Scripted benchmark (real input into the benchmark window)
+        run: python -m freefall --benchmark --scripted --timeout 60

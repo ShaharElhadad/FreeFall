@@ -145,6 +145,7 @@ def test_uia_reads_and_fills_a_form_in_another_process():
                 break
             time.sleep(0.3)
         names = {(e.role, e.name) for e in els}
+        print("UIA path:", insp.last_path, "| errors:", insp.last_error)
         assert ("edit", "Email") in names and ("button", "Submit") in names, (names, insp.last_error)
         email = next(e for e in els if e.role == "edit" and e.name == "Email")
         insp.act(email.id, "set_value", "uia@example.com")

@@ -103,6 +103,7 @@ class Inspector:
         self.elements: dict[int, UIElement] = {}
         self.last_snapshot_s = 0.0
         self.last_error: Optional[str] = None  # why the latest snapshot came back empty
+        self.last_path: Optional[str] = None  # which method produced the latest snapshot
 
     def snapshot(self, hwnd: int, query: str = "", include_text: bool = False,
                  bounds: Optional[tuple[int, int, int, int]] = None) -> list[UIElement]:
@@ -173,50 +174,92 @@ if sys.platform == "win32":  # pragma: no cover - Windows only
             self._local.uia = uia
             self._local.mod = UIA
             self._local.cache = cache
-            self._local.on_screen = uia.CreateNotCondition(uia.CreatePropertyCondition(self.PID["offscreen"], True))
             return uia
 
         def snapshot(self, hwnd, query="", include_text=False, bounds=None):
+            """List elements, trying three ways in order (fast cached query,
+            plain query, tree walk); records which worked in `last_path`."""
             t0 = time.perf_counter()
             uia = self._client()
-            cache = self._local.cache
+            errors: list[str] = []
+            self.last_path = None
             try:
                 root = uia.ElementFromHandle(hwnd)
-                arr = root.FindAllBuildCache(self.TREE_SCOPE_DESCENDANTS, self._local.on_screen, cache)
             except Exception as e:
-                self.last_error = f"{type(e).__name__}: {e}"
+                self.last_error = f"ElementFromHandle: {type(e).__name__}: {e}"
                 self.elements = {}
                 return []
-            self.last_error = None if arr is not None and arr.Length else "the window exposed no elements"
+            found = None
+            for path, fetch in (("cached", self._fetch_cached), ("plain", self._fetch_plain), ("walk", self._fetch_walk)):
+                try:
+                    items = fetch(uia, root)
+                except Exception as e:
+                    errors.append(f"{path}: {type(e).__name__}: {e}")
+                    continue
+                if items:
+                    found = items
+                    self.last_path = path
+                    break
+                errors.append(f"{path}: no elements")
+            self.last_error = None if found else "; ".join(errors)
+            out = self._build(found or [], query, include_text, bounds)
+            self.elements = {e.id: e for e in out}
+            self.last_snapshot_s = time.perf_counter() - t0
+            return out
+
+        # -- three ways to read the tree; each yields (element, cached?) pairs --
+
+        def _fetch_cached(self, uia, root):
+            arr = root.FindAllBuildCache(self.TREE_SCOPE_DESCENDANTS, uia.CreateTrueCondition(), self._local.cache)
+            return [(arr.GetElement(i), True) for i in range(min(arr.Length, 5000))] if arr is not None else []
+
+        def _fetch_plain(self, uia, root):
+            arr = root.FindAll(self.TREE_SCOPE_DESCENDANTS, uia.CreateTrueCondition())
+            return [(arr.GetElement(i), False) for i in range(min(arr.Length, 5000))] if arr is not None else []
+
+        def _fetch_walk(self, uia, root):
+            walker = uia.ControlViewWalker
+            out, stack = [], [root]
+            while stack and len(out) < 3000:
+                node = stack.pop()
+                child = walker.GetFirstChildElement(node)
+                while child:
+                    out.append((child, False))
+                    stack.append(child)
+                    child = walker.GetNextSiblingElement(child)
+            return out
+
+        def _build(self, items, query, include_text, bounds):
             wanted = INTERACTIVE | (TEXTUAL if (include_text or query) else set())
             q = query.lower().strip()
             out: list[UIElement] = []
-            n = arr.Length
-            for i in range(min(n, 5000)):
+            for el, cached in items:
                 try:
-                    el = arr.GetElement(i)
-                    ct = el.CachedControlType
-                    if ct not in wanted:
+                    pre = "Cached" if cached else "Current"
+                    get = lambda prop: getattr(el, pre + prop)  # noqa: E731
+                    getv = el.GetCachedPropertyValue if cached else el.GetCurrentPropertyValue
+                    ct = get("ControlType")
+                    if ct not in wanted or get("IsOffscreen"):
                         continue
-                    r = el.CachedBoundingRectangle
+                    r = get("BoundingRectangle")
                     rect = (r.left, r.top, r.right, r.bottom)
                     if r.right - r.left < 2 or r.bottom - r.top < 2:
                         continue
                     if bounds and (r.right <= bounds[0] or r.left >= bounds[2] or r.bottom <= bounds[1] or r.top >= bounds[3]):
                         continue
-                    name = el.CachedName or ""
-                    password = bool(el.CachedIsPassword)
+                    name = get("Name") or ""
+                    password = bool(get("IsPassword"))
                     value = None
                     if ct in (50003, 50004, 50015, 50016) and not password:
                         try:
-                            v = el.GetCachedPropertyValue(self.PID["value"])
+                            v = getv(self.PID["value"])
                             value = v if isinstance(v, str) else None
                         except Exception:
                             value = None
                     checked = None
                     if ct in (50002, 50013):
                         try:
-                            ts = el.GetCachedPropertyValue(self.PID["toggle"])
+                            ts = getv(self.PID["toggle"])
                             checked = None if ts is None or not isinstance(ts, int) else ts == 1
                         except Exception:
                             pass
@@ -224,13 +267,11 @@ if sys.platform == "win32":  # pragma: no cover - Windows only
                         continue
                     out.append(UIElement(
                         id=len(out) + 1, role=CONTROL_NAMES.get(ct, "element"), name=name, rect=rect,
-                        value=value, focused=bool(el.CachedHasKeyboardFocus), enabled=bool(el.CachedIsEnabled),
-                        checked=checked, password=password, automation_id=el.CachedAutomationId or "", handle=el,
+                        value=value, focused=bool(get("HasKeyboardFocus")), enabled=bool(get("IsEnabled")),
+                        checked=checked, password=password, automation_id=get("AutomationId") or "", handle=el,
                     ))
                 except Exception:
                     continue
-            self.elements = {e.id: e for e in out}
-            self.last_snapshot_s = time.perf_counter() - t0
             return out
 
         def _pattern(self, el, name: str, iface):
