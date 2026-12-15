@@ -1,0 +1,447 @@
+"""The agent session: owns the conversation and the worker thread.
+
+Threads:
+  * UI / voice / hook threads call submit(), stop(), pause(), answer_confirmation().
+  * One worker thread runs the model <-> action loop.
+
+A new instruction that arrives while the agent is working is a *live
+correction*: the in-flight model request is abandoned, any remaining actions in
+the current batch are skipped, and the correction is delivered to the model.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from enum import Enum
+from typing import Callable, Optional
+
+from . import winutil
+from .actionlog import ActionLog
+from .agent.base import (
+    NOT_EXECUTED_FAILED,
+    NOT_EXECUTED_INTERRUPTED,
+    NOT_EXECUTED_STOPPED,
+    Backend,
+    CallResult,
+    StreamCallbacks,
+    ToolCall,
+)
+from .executor import ActionBlocked, Executor
+from .speed import SpeedProfile, get_speed
+
+IDLE_RESET_SECONDS = 15 * 60
+OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait"}
+
+
+class State(str, Enum):
+    IDLE = "idle"
+    THINKING = "thinking"
+    ACTING = "acting"
+    PAUSED = "paused"
+    CONFIRMING = "confirming"
+    DONE = "done"
+    ERROR = "error"
+
+
+class SessionEvents:
+    """Override what you need. Called from the worker thread."""
+
+    def state(self, state: State, detail: str = "") -> None: ...
+    def user(self, text: str) -> None: ...
+    def note(self, text: str) -> None: ...
+    def reply_delta(self, text: str) -> None: ...
+    def reply(self, text: str) -> None: ...
+    def action(self, description: str) -> None: ...
+    def confirm_request(self, summary: str) -> None: ...
+    def error(self, message: str) -> None: ...
+
+
+_YES = re.compile(
+    r"^\s*(yes|yeah|yep|sure|ok|okay|go ahead|do it|approve[d]?|confirm(ed)?|send it|"
+    r"כן|בטח|אוקיי|אוקי|סבבה|תמשיך|אשר|מאשר|מאשרת|קדימה|יאללה)\b",
+    re.IGNORECASE,
+)
+_NO = re.compile(
+    r"^\s*(no|nope|don'?t|stop|cancel|deny|decline|wait|לא|עצור|תעצור|בטל|אל|רגע|חכה)\b",
+    re.IGNORECASE,
+)
+_CONTINUE = re.compile(r"^\s*(continue|resume|go on|carry on|keep going|המשך|תמשיך|להמשיך)\W*$", re.IGNORECASE)
+
+
+def classify_confirmation(text: str) -> Optional[bool]:
+    if _NO.match(text):
+        return False
+    if _YES.match(text):
+        return True
+    return None
+
+
+class Session:
+    def __init__(
+        self,
+        backend_factory: Callable[[], Backend],
+        executor: Executor,
+        events: SessionEvents,
+        *,
+        speed_name: Callable[[], str] = lambda: "default",
+        attach_screenshots: bool = True,
+        max_steps: int = 200,
+        log: Optional[ActionLog] = None,
+        foreground: Callable[[], winutil.ForegroundInfo] = winutil.foreground,
+    ):
+        self._backend_factory = backend_factory
+        self.backend: Optional[Backend] = None
+        self.executor = executor
+        self.events = events
+        self.speed_name = speed_name
+        self.attach_screenshots = attach_screenshots
+        self.max_steps = max_steps
+        self.log = log or ActionLog(enabled=False)
+        self.foreground = foreground
+
+        self._lock = threading.RLock()
+        self._thread: Optional[threading.Thread] = None
+        self._cancel = threading.Event()  # abandon the in-flight model request
+        self._stop = threading.Event()
+        self._resume = threading.Event()
+        self._resume.set()
+        self._confirm_event = threading.Event()
+        self._confirm_answer = False
+        self._redirects: list[str] = []
+        self._last_activity = 0.0
+        self.state = State.IDLE
+
+    # ------------------------------------------------------------------ API
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def submit(self, text: str) -> None:
+        text = text.strip()
+        if not text:
+            return
+        with self._lock:
+            self.events.user(text)
+            self.log.write("user", text=text)
+            if not self.busy:
+                self._start(text)
+                return
+            if self.state == State.CONFIRMING:
+                verdict = classify_confirmation(text)
+                if verdict is not None:
+                    self.answer_confirmation(verdict)
+                    return
+                # Anything else: decline and treat as a correction.
+                self._redirects.append(text)
+                self.answer_confirmation(False)
+                return
+            if self.state == State.PAUSED and _CONTINUE.match(text):
+                self.resume()
+                return
+            self._redirects.append(text)
+            self._cancel.set()
+            self._abort_stream()
+            self.resume()
+
+    def stop(self) -> None:
+        with self._lock:
+            if not self.busy:
+                return
+            self._stop.set()
+            self._cancel.set()
+            self._abort_stream()
+            self._resume.set()
+            self._confirm_answer = False
+            self._confirm_event.set()
+        self.log.write("stop")
+
+    def pause(self, reason: str = "") -> None:
+        with self._lock:
+            if not self.busy or self.state in (State.PAUSED, State.CONFIRMING):
+                return
+            self._resume.clear()
+            self._set_state(State.PAUSED, reason)
+
+    def resume(self) -> None:
+        self._resume.set()
+
+    def answer_confirmation(self, approved: bool) -> None:
+        self._confirm_answer = approved
+        self._confirm_event.set()
+
+    def new_conversation(self) -> None:
+        self.stop()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        with self._lock:
+            if self.backend is not None:
+                self.backend.reset()
+            self.log.new_conversation()
+            self._set_state(State.IDLE)
+
+    def wait(self, timeout: Optional[float] = None) -> None:
+        t = self._thread
+        if t is not None:
+            t.join(timeout)
+
+    # ------------------------------------------------------------ internals
+
+    def _abort_stream(self) -> None:
+        b = self.backend
+        abort = getattr(b, "abort", None)
+        if abort:
+            abort()
+
+    def _set_state(self, state: State, detail: str = "") -> None:
+        self.state = state
+        self.events.state(state, detail)
+
+    def _start(self, text: str) -> None:
+        self._stop.clear()
+        self._cancel.clear()
+        self._resume.set()
+        self._redirects.clear()
+        if self.backend is None:
+            self.backend = self._backend_factory()
+        elif time.time() - self._last_activity > IDLE_RESET_SECONDS:
+            self.backend.reset()
+            self.log.new_conversation()
+        self._thread = threading.Thread(target=self._run_safe, args=(text,), name="freefall-agent", daemon=True)
+        self._thread.start()
+
+    def _take_redirects(self) -> Optional[str]:
+        with self._lock:
+            if not self._redirects:
+                return None
+            text = " ".join(self._redirects)
+            self._redirects.clear()
+            self._cancel.clear()
+            return text
+
+    def _wait_if_paused(self) -> None:
+        while not self._resume.wait(0.1):
+            if self._stop.is_set():
+                return
+        if self.state == State.PAUSED and not self._stop.is_set():
+            self._set_state(State.ACTING)
+
+    def _run_safe(self, text: str) -> None:
+        try:
+            self._run(text)
+        except Exception as e:  # never leave the UI stuck in a busy state
+            self.events.error(f"Unexpected error: {e}")
+            self._set_state(State.ERROR, str(e))
+            self.log.write("error", message=repr(e))
+        finally:
+            try:
+                self.executor.driver.release_all()
+            except Exception:
+                pass
+            self._last_activity = time.time()
+
+    def _context_note(self, frame) -> str:
+        fg = self.foreground()
+        size = f"{frame.width}x{frame.height}" if frame is not None else "unknown"
+        return f"[Screenshot size {size}. Active window: {fg.describe()}. Time: {time.strftime('%A %Y-%m-%d %H:%M')}]"
+
+    def _run(self, text: str) -> None:
+        backend = self.backend
+        assert backend is not None
+        speed = get_speed(self.speed_name())
+        self.executor.speed = speed
+        self._set_state(State.THINKING)
+        frame = self.executor.screenshot()
+        backend.add_user_message(text, frame, note=self._context_note(frame))
+
+        cb = StreamCallbacks(on_note=self.events.note, on_text=self.events.reply_delta)
+        steps = 0
+        pending: list[ToolCall] = []
+        while True:
+            if self._stop.is_set():
+                break
+            self._wait_if_paused()
+            if self._stop.is_set():
+                break
+            redirect = self._take_redirects()
+            if redirect:
+                backend.add_interruption(redirect)
+
+            speed = get_speed(self.speed_name())  # speed can change mid-task
+            self.executor.speed = speed
+            self._set_state(State.THINKING)
+            result = backend.step(speed, self._cancel, cb)
+
+            if result.cancelled:
+                if self._stop.is_set():
+                    break
+                continue  # the correction is picked up at the top of the loop
+            if result.error:
+                self.events.error(result.error)
+                self.log.write("error", message=result.error)
+                self._set_state(State.ERROR, result.error)
+                return
+            if result.refused:
+                msg = result.text or "I can't help with that request."
+                self.events.reply(msg)
+                self.log.write("refusal", text=msg)
+                self._set_state(State.DONE)
+                return
+            if not result.calls:
+                self.events.reply(result.text)
+                self.log.write("reply", text=result.text)
+                self._set_state(State.DONE)
+                return
+
+            steps += 1
+            if steps > self.max_steps:
+                pending = result.calls
+                self.events.error(f"Stopped after {self.max_steps} steps.")
+                break
+
+            results = self._execute(result.calls, speed)
+            backend.add_results(results, self._take_redirects())
+
+        # Stopped (or step cap): answer any calls the model is waiting on so
+        # the conversation stays valid for a follow-up instruction.
+        if pending:
+            backend.add_results(
+                [self._skipped(c, NOT_EXECUTED_STOPPED) for c in pending], None
+            )
+        self._set_state(State.IDLE, "Stopped")
+
+    # ------------------------------------------------------------ execution
+
+    def _skipped(self, call: ToolCall, why: str) -> CallResult:
+        frame = None
+        if getattr(self.backend, "needs_frame_per_computer_call", False) and call.kind == "computer":
+            frame = self.executor.screenshot()
+        return CallResult(call.id, False, why, frame=frame)
+
+    def _confirm(self, summary: str) -> bool:
+        self._confirm_event.clear()
+        self._confirm_answer = False
+        self._set_state(State.CONFIRMING, summary)
+        self.events.confirm_request(summary)
+        self.log.write("confirm_request", summary=summary)
+        while not self._confirm_event.wait(0.1):
+            if self._stop.is_set():
+                return False
+        approved = self._confirm_answer and not self._stop.is_set()
+        self.log.write("confirm_answer", approved=approved)
+        self._set_state(State.ACTING)
+        return approved
+
+    def _execute(self, calls: list[ToolCall], speed: SpeedProfile) -> list[CallResult]:
+        results: list[CallResult] = []
+        failed = False
+        acted = False
+
+        for call in calls:
+            if self._stop.is_set():
+                results.append(CallResult(call.id, False, NOT_EXECUTED_STOPPED))
+                continue
+            if failed:
+                results.append(CallResult(call.id, False, NOT_EXECUTED_FAILED))
+                continue
+            if self._redirects:
+                results.append(CallResult(call.id, False, NOT_EXECUTED_INTERRUPTED))
+                continue
+            self._wait_if_paused()
+            if self._stop.is_set():
+                results.append(CallResult(call.id, False, NOT_EXECUTED_STOPPED))
+                continue
+
+            if call.error:
+                results.append(CallResult(call.id, False, f"Error: {call.error}"))
+                failed = True
+                continue
+
+            if call.kind == "confirm":
+                ok = self._confirm(call.summary)
+                text = (
+                    "The user approved. Go ahead."
+                    if ok
+                    else "The user declined. Do not take this action; ask what they would like instead."
+                )
+                results.append(CallResult(call.id, True, text))
+                continue
+
+            if call.kind != "computer":
+                results.append(CallResult(call.id, False, "Unknown tool."))
+                failed = True
+                continue
+
+            ack: list[dict] = []
+            if call.safety_checks:
+                summary = " ".join(c.get("message") or c.get("code") or "" for c in call.safety_checks).strip()
+                if not self._confirm(summary or "The model flagged this step for your approval."):
+                    results.append(CallResult(call.id, False, "The user declined the safety check."))
+                    failed = True
+                    continue
+                ack = call.safety_checks
+
+            self._set_state(State.ACTING)
+            res = CallResult(call.id, True, "OK", acknowledged_safety_checks=ack)
+            for action in call.actions:
+                if self._stop.is_set() or self._redirects:
+                    res.ok, res.text = False, (NOT_EXECUTED_STOPPED if self._stop.is_set() else NOT_EXECUTED_INTERRUPTED)
+                    break
+                desc = action.describe()
+                self.events.action(desc)
+                self.log.write("action", description=desc)
+                try:
+                    r = self.executor.run(action)
+                except ActionBlocked as e:
+                    res.ok, res.text = False, str(e)
+                    failed = True
+                    break
+                except Exception as e:
+                    res.ok, res.text = False, f"Action failed: {e}"
+                    failed = True
+                    break
+                if action.kind not in OBSERVE_ONLY:
+                    acted = True
+                if r.frame is not None:
+                    res.frame = r.frame
+                if r.text and r.text != "OK":
+                    res.text = r.text
+                if not r.ok:
+                    res.ok = False
+                    failed = True
+                    break
+            results.append(res)
+
+        computer_results = [r for r, c in zip(results, calls) if c.kind == "computer"]
+        self._attach_screens(computer_results, acted, speed)
+        return results
+
+    def _attach_screens(self, computer_results: list[CallResult], acted: bool, speed: SpeedProfile) -> None:
+        if not computer_results or self._stop.is_set():
+            if getattr(self.backend, "needs_frame_per_computer_call", False):
+                for r in computer_results:
+                    if r.frame is None:
+                        r.frame = self.executor.screenshot()
+            return
+        needs_all = getattr(self.backend, "needs_frame_per_computer_call", False)
+        allowed = self.attach_screenshots and getattr(self.backend, "allows_images_in_action_results", True)
+        # Attach to the last call that actually ran; "Not executed" texts stay verbatim.
+        ran = [r for r in computer_results if not (r.text or "").startswith("Not executed")]
+        last = ran[-1] if ran else computer_results[-1]
+        if not (needs_all or (allowed and acted and last.frame is None)):
+            return
+        if acted:
+            time.sleep(speed.settle_seconds)  # let the UI react
+        frame = self.executor.screenshot()
+        note = f" Screen after these actions is attached. Active window: {self.foreground().describe()}."
+        if needs_all:
+            for r in computer_results:
+                if r.frame is None:
+                    r.frame = frame
+            if ran:
+                last.text = (last.text or "OK") + note
+        elif last.frame is None:
+            last.frame = frame
+            last.text = (last.text or "OK") + note

@@ -1,0 +1,109 @@
+"""User settings, stored as JSON in %APPDATA%\\Freefall (or ~/.config/freefall)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+APP_NAME = "Freefall"
+KEYRING_SERVICE = "Freefall"
+
+
+def app_dir() -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    path = base / APP_NAME
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+DEFAULT_BLOCKED_APPS = [
+    "1password.exe",
+    "bitwarden.exe",
+    "keepass.exe",
+    "keepassxc.exe",
+    "lastpass.exe",
+    "dashlane.exe",
+]
+
+
+@dataclass
+class Settings:
+    # AI backend
+    provider: str = "anthropic"  # "anthropic" | "openai"
+    anthropic_model: str = "claude-opus-5-5"
+    openai_model: str = "gpt-5.4"
+    speed: str = "default"  # "default" | "fast" | "fastest"
+
+    # Screen
+    monitor: int = 1  # mss index: 1 = primary monitor
+    attach_screenshot_after_actions: bool = True
+
+    # Voice
+    voice_enabled: bool = True
+    transcriber: str = "auto"  # "auto" | "openai" | "local" | "off"
+    transcription_model: str = "gpt-4o-transcribe"
+    local_whisper_model: str = "small"
+    language: str = ""  # ISO code such as "he" or "en"; empty = auto-detect
+    listen_while_working: bool = True  # speak to interrupt and redirect
+    speak_replies: bool = False  # read the final answer aloud (Windows SAPI)
+
+    # Control & safety
+    hotkey_summon: str = "ctrl+alt+space"
+    pause_on_user_input: bool = True
+    confirm_sensitive_actions: bool = True
+    blocked_apps: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
+    max_steps: int = 200
+
+    # Privacy
+    keep_action_log: bool = True  # text-only log; screenshots and audio are never written
+
+    @classmethod
+    def path(cls) -> Path:
+        return app_dir() / "settings.json"
+
+    @classmethod
+    def load(cls) -> "Settings":
+        try:
+            raw = json.loads(cls.path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls()
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in raw.items() if k in known})
+
+    def save(self) -> None:
+        self.path().write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+
+
+# --- API keys -------------------------------------------------------------
+# Keys come from the environment first, then the Windows Credential Manager
+# (via keyring). They are never written to settings.json.
+
+
+def get_api_key(provider: str) -> str | None:
+    env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}[provider]
+    if os.environ.get(env):
+        return os.environ[env]
+    try:
+        import keyring
+
+        return keyring.get_password(KEYRING_SERVICE, provider)
+    except Exception:
+        return None
+
+
+def set_api_key(provider: str, value: str | None) -> None:
+    import keyring
+
+    if value:
+        keyring.set_password(KEYRING_SERVICE, provider, value)
+    else:
+        try:
+            keyring.delete_password(KEYRING_SERVICE, provider)
+        except Exception:
+            pass

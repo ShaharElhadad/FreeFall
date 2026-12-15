@@ -1,0 +1,342 @@
+"""Claude backend: Messages API + the `computer_toolset_20260801` toolset."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any, Optional
+
+from ..actions import Action, KeyParseError, parse_combo
+from ..screen import Frame
+from ..speed import SpeedProfile
+from .base import (
+    CONFIRM_TOOL_DESCRIPTION,
+    CONFIRM_TOOL_NAME,
+    CONFIRM_TOOL_SCHEMA,
+    Backend,
+    CallResult,
+    StepResult,
+    StreamCallbacks,
+    ToolCall,
+)
+
+BETA_THINKING_UPDATES = "thinking-display-updates-2026-08-18"
+BETA_FALLBACK = "server-side-fallback-2026-07-01"
+
+# Models that accept server-side `fallbacks` and `display: "updates"`.
+_FALLBACK_MODELS = ("claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5")
+_UPDATES_MODELS = ("claude-fable-5", "claude-mythos-5", "claude-opus-5-5", "claude-sonnet-5-5")
+
+
+def _as_dict(obj: Any) -> dict:
+    if obj is None:
+        return {}
+    if isinstance(obj, dict):
+        return obj
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump(exclude_none=True)
+    return dict(obj)
+
+
+def _xy(v) -> tuple[Optional[float], Optional[float]]:
+    if isinstance(v, (list, tuple)) and len(v) == 2:
+        return float(v[0]), float(v[1])
+    return None, None
+
+
+def _mods(text: Optional[str]) -> list[str]:
+    if not text:
+        return []
+    try:
+        mods, key = parse_combo(text)
+    except KeyParseError:
+        return []
+    return mods
+
+
+def member_to_action(name: str, inp: dict) -> Action:
+    """Translate one computer-toolset member call into an Action."""
+    x, y = _xy(inp.get("coordinate"))
+    mods = _mods(inp.get("text")) if name not in ("key", "hold_key", "type") else []
+    if name in ("left_click", "right_click", "middle_click"):
+        return Action("click", x, y, button=name.split("_")[0], modifiers=mods)
+    if name in ("double_click", "triple_click"):
+        return Action(name, x, y, modifiers=mods)
+    if name == "mouse_move":
+        return Action("move", x, y)
+    if name == "left_mouse_down":
+        return Action("mouse_down", button="left")
+    if name == "left_mouse_up":
+        return Action("mouse_up", button="left")
+    if name == "left_click_drag":
+        sx, sy = _xy(inp.get("start_coordinate"))
+        if sx is None or x is None:
+            raise ValueError("left_click_drag needs start_coordinate and coordinate")
+        return Action("drag", path=[(sx, sy), (x, y)], modifiers=mods)
+    if name == "scroll":
+        amount = int(inp.get("scroll_amount") or 3)
+        direction = inp.get("scroll_direction", "down")
+        sxv = {"left": -amount, "right": amount}.get(direction, 0)
+        syv = {"up": -amount, "down": amount}.get(direction, 0)
+        return Action("scroll", x, y, scroll_x=sxv, scroll_y=syv, modifiers=mods)
+    if name == "key":
+        return Action("key", combo=str(inp.get("text", "")), repeat=int(inp.get("repeat") or 1))
+    if name == "hold_key":
+        return Action("hold_key", combo=str(inp.get("text", "")), duration=float(inp.get("duration") or 1))
+    if name == "type":
+        return Action("type", text=str(inp.get("text", "")))
+    if name == "wait":
+        return Action("wait", duration=float(inp.get("duration") or 1))
+    if name == "screenshot":
+        return Action("screenshot")
+    if name == "zoom":
+        region = inp.get("region")
+        if not (isinstance(region, (list, tuple)) and len(region) == 4):
+            raise ValueError("zoom needs region [x0, y0, x1, y1]")
+        return Action("zoom", region=tuple(float(v) for v in region))  # type: ignore[arg-type]
+    if name == "cursor_position":
+        return Action("cursor_position")
+    raise ValueError(f"unsupported computer tool member: {name}")
+
+
+def _image_block(frame: Frame) -> dict:
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": frame.media_type, "data": frame.b64},
+    }
+
+
+class AnthropicBackend(Backend):
+    name = "Claude"
+
+    def __init__(self, model: str, system: str, api_key: Optional[str] = None, client=None,
+                 confirm_tool: bool = True):
+        if client is None:
+            import anthropic
+
+            # With no key, the SDK also picks up an `ant auth login` profile.
+            client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+        self.client = client
+        self.model = model
+        self.system = system
+        self.tools: list[dict] = [{"type": "computer_toolset_20260801"}]
+        if confirm_tool:
+            self.tools.append({
+                "name": CONFIRM_TOOL_NAME,
+                "description": CONFIRM_TOOL_DESCRIPTION,
+                "input_schema": CONFIRM_TOOL_SCHEMA,
+                "eager_input_streaming": True,
+            })
+        self.messages: list[dict] = []
+        self._fast_ok = True
+        self._fallbacks_ok = model.startswith(_FALLBACK_MODELS)
+        self._updates_ok = model.startswith(_UPDATES_MODELS)
+        self._stream = None
+        self._toolset_ids: set[str] = set()
+        self._member_names: dict[str, str] = {}
+        self._auto_image_ids: set[str] = set()
+        # The session attaches a fresh screenshot to the last action result of a
+        # batch, which saves a round trip per step. Turned off if rejected.
+        self.allows_images_in_action_results = True
+        self.last_usage = None
+
+    # -- conversation state --------------------------------------------------
+
+    def reset(self) -> None:
+        self.messages = []
+
+    def _append_user_blocks(self, blocks: list[dict]) -> None:
+        if self.messages and self.messages[-1]["role"] == "user":
+            content = self.messages[-1]["content"]
+            if isinstance(content, str):
+                content = [{"type": "text", "text": content}]
+            self.messages[-1]["content"] = list(content) + blocks
+        else:
+            self.messages.append({"role": "user", "content": blocks})
+
+    def add_user_message(self, text: str, frame: Optional[Frame], note: str = "") -> None:
+        blocks: list[dict] = []
+        if frame is not None:
+            blocks.append(_image_block(frame))
+        body = text if not note else f"{note}\n\n{text}"
+        blocks.append({"type": "text", "text": body})
+        self._append_user_blocks(blocks)
+
+    def add_interruption(self, user_text: str) -> None:
+        self._append_user_blocks([{"type": "text", "text": f"[Live correction from the user] {user_text}"}])
+
+    def add_results(self, results: list[CallResult], user_text: Optional[str]) -> None:
+        blocks: list[dict] = []
+        self._auto_image_ids = set()
+        for r in results:
+            content: list[dict] = [{"type": "text", "text": r.text or ("OK" if r.ok else "Failed")}]
+            block = {"type": "tool_result", "tool_use_id": r.call_id, "content": content}
+            if r.frame is not None:
+                content.append(_image_block(r.frame))
+                if self._member_names.get(r.call_id) not in ("screenshot", "zoom"):
+                    self._auto_image_ids.add(r.call_id)
+            if not r.ok:
+                block["is_error"] = True
+            if r.call_id in self._toolset_ids:
+                block["toolset_name"] = "computer"
+            blocks.append(block)
+        if user_text:
+            blocks.append({"type": "text", "text": f"[Live correction from the user] {user_text}"})
+        self.messages.append({"role": "user", "content": blocks})
+
+    # -- model call ----------------------------------------------------------
+
+    def abort(self) -> None:
+        """Close the in-flight stream from another thread."""
+        s = self._stream
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+    def _request(self, speed: SpeedProfile) -> dict:
+        thinking: dict = {"type": "adaptive"}
+        betas: list[str] = []
+        if self._updates_ok:
+            thinking["display"] = "updates"
+            betas.append(BETA_THINKING_UPDATES)
+        kw: dict = dict(
+            model=self.model,
+            max_tokens=32000,
+            system=self.system,
+            tools=self.tools,
+            messages=self.messages,
+            thinking=thinking,
+            output_config={"effort": speed.effort},
+            cache_control={"type": "ephemeral"},
+        )
+        if self._fallbacks_ok:
+            betas.append(BETA_FALLBACK)
+            kw["fallbacks"] = "default"
+        if speed.fast_mode and self._fast_ok:
+            kw["speed"] = "fast"
+        if betas:
+            kw["betas"] = betas
+        return kw
+
+    def _strip_action_result_images(self) -> bool:
+        """Remove images we attached to non-screenshot results in the last
+        (not yet answered) user message."""
+        if not self.messages or self.messages[-1]["role"] != "user":
+            return False
+        changed = False
+        for block in self.messages[-1]["content"]:
+            if (isinstance(block, dict) and block.get("type") == "tool_result"
+                    and block.get("tool_use_id") in self._auto_image_ids):
+                block["content"] = [c for c in block["content"] if c.get("type") != "image"]
+                changed = True
+        self._auto_image_ids.clear()
+        return changed
+
+    def _disable_feature_for(self, err: Exception) -> bool:
+        """Turn off an optional feature the API rejected. True if we can retry."""
+        msg = str(err).lower()
+        if self.allows_images_in_action_results and "image" in msg and self._strip_action_result_images():
+            self.allows_images_in_action_results = False
+            return True
+        if self._fast_ok and ("speed" in msg or "fast" in msg):
+            self._fast_ok = False
+            return True
+        if self._fallbacks_ok and "fallback" in msg:
+            self._fallbacks_ok = False
+            return True
+        if self._updates_ok and ("display" in msg or "updates" in msg):
+            self._updates_ok = False
+            return True
+        return False
+
+    def step(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
+        import anthropic
+
+        for _attempt in range(4):
+            try:
+                return self._step_once(speed, cancel, cb)
+            except anthropic.BadRequestError as e:
+                if not self._disable_feature_for(e):
+                    return StepResult([], "", error=f"The request was rejected: {e.message}")
+            except anthropic.PermissionDeniedError as e:
+                if not self._disable_feature_for(e):
+                    return StepResult([], "", error=f"Permission denied: {e.message}")
+            except anthropic.RateLimitError as e:
+                if speed.fast_mode and self._fast_ok:
+                    self._fast_ok = False  # fast mode has its own, smaller rate limit
+                    continue
+                return StepResult([], "", error=f"Rate limited: {e.message}")
+            except anthropic.AuthenticationError:
+                return StepResult([], "", error="Claude API key missing or invalid. Open Settings to add one.")
+            except anthropic.APIStatusError as e:
+                return StepResult([], "", error=f"Claude API error {e.status_code}: {e.message}")
+            except anthropic.APIConnectionError as e:
+                if cancel.is_set():
+                    return StepResult([], "", cancelled=True)
+                return StepResult([], "", error=f"Connection problem: {e}")
+            except Exception as e:  # stream closed by abort()
+                if cancel.is_set():
+                    return StepResult([], "", cancelled=True)
+                raise
+        return StepResult([], "", error="The request kept failing.")
+
+    def _step_once(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
+        cancelled = False
+        with self.client.beta.messages.stream(**self._request(speed)) as stream:
+            self._stream = stream
+            try:
+                for event in stream:
+                    if cancel.is_set():
+                        cancelled = True
+                        break
+                    et = getattr(event, "type", None)
+                    if et == "thinking" and event.thinking:
+                        cb.on_note(event.thinking)
+                    elif et == "text" and event.text:
+                        cb.on_text(event.text)
+                if cancelled or cancel.is_set():
+                    return StepResult([], "", cancelled=True)
+                msg = stream.get_final_message()
+            finally:
+                self._stream = None
+        self.last_usage = getattr(msg, "usage", None)
+        return self._parse(msg)
+
+    def _parse(self, msg) -> StepResult:
+        # Pass the content back unchanged (thinking blocks included).
+        self.messages.append({"role": "assistant", "content": msg.content})
+        if msg.stop_reason == "refusal":
+            # The refused turn cannot be continued; drop it so the user can rephrase.
+            self.messages.pop()
+            return StepResult([], "", refused=True)
+
+        calls: list[ToolCall] = []
+        texts: list[str] = []
+        self._toolset_ids = set()
+        self._member_names = {}
+        for block in msg.content:
+            btype = getattr(block, "type", None)
+            if btype == "text":
+                texts.append(block.text)
+            elif btype == "tool_use":
+                inp = _as_dict(block.input)
+                if getattr(block, "toolset_name", None) == "computer":
+                    self._toolset_ids.add(block.id)
+                    self._member_names[block.id] = block.name
+                    try:
+                        calls.append(ToolCall(block.id, "computer", [member_to_action(block.name, inp)]))
+                    except (ValueError, TypeError) as e:
+                        calls.append(ToolCall(block.id, "computer", error=str(e)))
+                elif block.name == CONFIRM_TOOL_NAME:
+                    summary = inp.get("summary")
+                    if not isinstance(summary, str) or not summary.strip():
+                        calls.append(ToolCall(block.id, "confirm", error="summary must be a non-empty string"))
+                    else:
+                        calls.append(ToolCall(block.id, "confirm", summary=summary.strip()))
+                else:
+                    calls.append(ToolCall(block.id, "unknown", error=f"Unknown tool {block.name}"))
+        text = "".join(texts).strip()
+        if msg.stop_reason == "max_tokens" and not calls:
+            text = text or "(The reply was cut off.)"
+        return StepResult(calls, text)
