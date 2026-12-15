@@ -293,6 +293,8 @@ class AnthropicBackend(Backend):
 
     def _step_once(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
         cancelled = False
+        self._toolset_ids = set()
+        self._member_names = {}
         t0 = time.perf_counter()
         first: Optional[float] = None
         with self.client.beta.messages.stream(**self._request(speed)) as stream:
@@ -309,6 +311,10 @@ class AnthropicBackend(Backend):
                         cb.on_note(event.thinking)
                     elif et == "text" and event.text:
                         cb.on_text(event.text)
+                    elif et == "content_block_stop" and cb.on_call is not None:
+                        block = getattr(event, "content_block", None)
+                        if getattr(block, "type", None) == "tool_use":
+                            cb.on_call(self._block_to_call(block))
                 if cancelled or cancel.is_set():
                     return StepResult([], "", cancelled=True)
                 msg = stream.get_final_message()
@@ -325,6 +331,28 @@ class AnthropicBackend(Backend):
             result.output_tokens = getattr(u, "output_tokens", None)
         return result
 
+    def _block_to_call(self, block) -> ToolCall:
+        """One complete tool_use block -> ToolCall (also used mid-stream)."""
+        inp = _as_dict(block.input)
+        if getattr(block, "toolset_name", None) == "computer":
+            self._toolset_ids.add(block.id)
+            self._member_names[block.id] = block.name
+            try:
+                return ToolCall(block.id, "computer", [member_to_action(block.name, inp)])
+            except (ValueError, TypeError) as e:
+                return ToolCall(block.id, "computer", error=str(e))
+        if block.name in ACTION_TOOLS:
+            try:
+                return ToolCall(block.id, "action", [custom_tool_to_action(block.name, inp)])
+            except (ValueError, TypeError, AttributeError) as e:
+                return ToolCall(block.id, "action", error=str(e))
+        if block.name == CONFIRM_TOOL_NAME:
+            summary = inp.get("summary")
+            if not isinstance(summary, str) or not summary.strip():
+                return ToolCall(block.id, "confirm", error="summary must be a non-empty string")
+            return ToolCall(block.id, "confirm", summary=summary.strip())
+        return ToolCall(block.id, "unknown", error=f"Unknown tool {block.name}")
+
     def _parse(self, msg) -> StepResult:
         # Pass the content back unchanged (thinking blocks included).
         self.messages.append({"role": "assistant", "content": msg.content})
@@ -335,34 +363,12 @@ class AnthropicBackend(Backend):
 
         calls: list[ToolCall] = []
         texts: list[str] = []
-        self._toolset_ids = set()
-        self._member_names = {}
         for block in msg.content:
             btype = getattr(block, "type", None)
             if btype == "text":
                 texts.append(block.text)
             elif btype == "tool_use":
-                inp = _as_dict(block.input)
-                if getattr(block, "toolset_name", None) == "computer":
-                    self._toolset_ids.add(block.id)
-                    self._member_names[block.id] = block.name
-                    try:
-                        calls.append(ToolCall(block.id, "computer", [member_to_action(block.name, inp)]))
-                    except (ValueError, TypeError) as e:
-                        calls.append(ToolCall(block.id, "computer", error=str(e)))
-                elif block.name in ACTION_TOOLS:
-                    try:
-                        calls.append(ToolCall(block.id, "action", [custom_tool_to_action(block.name, inp)]))
-                    except (ValueError, TypeError, AttributeError) as e:
-                        calls.append(ToolCall(block.id, "action", error=str(e)))
-                elif block.name == CONFIRM_TOOL_NAME:
-                    summary = inp.get("summary")
-                    if not isinstance(summary, str) or not summary.strip():
-                        calls.append(ToolCall(block.id, "confirm", error="summary must be a non-empty string"))
-                    else:
-                        calls.append(ToolCall(block.id, "confirm", summary=summary.strip()))
-                else:
-                    calls.append(ToolCall(block.id, "unknown", error=f"Unknown tool {block.name}"))
+                calls.append(self._block_to_call(block))
         text = "".join(texts).strip()
         if msg.stop_reason == "max_tokens" and not calls:
             text = text or "(The reply was cut off.)"

@@ -13,8 +13,9 @@ def main() -> int:
                         help="check screen capture and input without calling any AI service")
     bench = parser.add_argument_group("benchmark")
     bench.add_argument("--benchmark", action="store_true",
-                       help="run the offline speed/accuracy benchmark (draw, type, click)")
-    bench.add_argument("--tasks", default="draw,type,click", help="comma-separated: draw,type,click")
+                       help="run the offline speed/accuracy benchmark")
+    bench.add_argument("--tasks", default="draw,type,click,form,table,windows",
+                       help="comma-separated: draw,type,click,form,table,windows")
     bench.add_argument("--speed", choices=["default", "fast", "fastest"], help="override the speed setting")
     bench.add_argument("--provider", choices=["anthropic", "openai"], help="override the AI provider")
     bench.add_argument("--model", help="override the model name")

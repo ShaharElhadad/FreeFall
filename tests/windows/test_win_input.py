@@ -92,3 +92,37 @@ def test_end_to_end_typing_into_notepad():
     finally:
         subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"], capture_output=True)
         proc.kill()
+
+
+def test_uia_reads_and_fills_a_qt_form():
+    """UI Automation against our own benchmark form: list elements, set a value, invoke."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from freefall import winutil
+    from freefall.bench import BenchWindow
+    from freefall.uia import make_inspector
+
+    app = QApplication.instance() or QApplication([])
+    w = BenchWindow()
+    w.show_task("form")
+    w.show()
+    for _ in range(20):
+        app.processEvents()
+        time.sleep(0.05)
+    insp = make_inspector()
+    assert insp.available
+    els = insp.snapshot(int(w.winId()))
+    names = {(e.role, e.name) for e in els}
+    assert ("edit", "Email") in names and ("button", "Submit") in names
+    email = next(e for e in els if e.role == "edit" and e.name == "Email")
+    insp.act(email.id, "set_value", "uia@example.com")
+    submit = next(e for e in els if e.role == "button" and e.name == "Submit")
+    insp.act(submit.id, "invoke")
+    for _ in range(10):
+        app.processEvents()
+        time.sleep(0.05)
+    assert w.form.fields["Email"].text() == "uia@example.com"
+    assert w.form.submitted is not None
+    w.close()

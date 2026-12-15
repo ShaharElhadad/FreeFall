@@ -24,9 +24,11 @@ Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחש
 | מהירות | Default / Fast / Fastest. משנים את עומק החשיבה, את מצב המהירות של הספק, את רזולוציית צילום המסך ואת זמני ההמתנה |
 | פרטיות | צילומי מסך ואודיו לא נשמרים לדיסק. רק יומן טקסט של הפעולות (אפשר לכבות) |
 | אפליקציות חסומות | רשימת אפליקציות שהסוכן לא יפעיל לעולם (מנהלי סיסמאות כברירת מחדל) |
+| קריאת המסך כמבנה | דרך UI Automation של Windows, המודל מקבל את רשימת הכפתורים, השדות, התפריטים ופריטי הרשימה, עם שם, ערך ומיקום מדויק. הוא פועל לפי מזהה (לחיצה, Invoke, מילוי שדה מיידי, סימון, בחירה) במקום לנחש פיקסלים. שדות סיסמה לא נקראים ולא ממולאים |
+| ביצוע תוך כדי חשיבה | כל פעולה מתחילה ברגע שהמודל סיים לכתוב אותה, בזמן שהוא עדיין כותב את הפעולות הבאות |
 | ציור מדויק | הכלי `draw_path`: קריאה אחת מציירת קווים רציפים, עקומות וצורות סגורות. אחרי ציור או זום, צילומי המסך עוברים לרזולוציה מלאה (פיקסל אחד לאחד במסכי 1080p ו-1440p) |
 | הדבקה במקום הקלדה | הכלי `paste_text` מדביק טקסט ארוך או תוכן מובנה (טבלאות, קוד, צורות של Excalidraw) בפעולה אחת, ומחזיר את מה שהיה קודם ב-clipboard |
-| מדידת ביצועים | `python -m freefall --benchmark`: משימות קבועות (העתקת ציור, הקלדה, לחיצות) עם מדידת זמן ודיוק |
+| מדידת ביצועים | `python -m freefall --benchmark`: שש משימות קבועות (ציור, הקלדה, לחיצות, טופס, טבלה, מעבר בין חלונות) עם מדידת זמן ודיוק |
 | שני ספקי AI | Claude (`claude-opus-5-5`, ה-computer toolset) או OpenAI (הכלי `computer` ב-Responses API) |
 
 ### התקנה
@@ -60,7 +62,7 @@ python -m freefall --benchmark --speed fastest --runs 3
 python -m freefall --benchmark --tasks draw --provider openai --model <model>
 ```
 
-נפתח חלון עם שלוש משימות: להעתיק ציור (שורטט במיוחד לבדיקה) לריבוע ריק, להקליד פסקה בעברית ובאנגלית, וללחוץ על שמונה עיגולים לפי הסדר. לכל משימה נמדדים זמן כולל, מספר צעדים, זמן מודל, זמן עד התגובה הראשונה, זמן ביצוע, טוקנים וציון דיוק. הדוח נשמר ב-`%APPDATA%\Freefall\benchmarks`. אם תשלח לי את הקובץ, אוכל לראות איפה הזמן הולך.
+נפתח חלון עם שש משימות: להעתיק ציור (שורטט במיוחד לבדיקה) לריבוע ריק, להקליד פסקה בעברית ובאנגלית, ללחוץ על שמונה עיגולים לפי הסדר, למלא טופס של 9 שדות ולשלוח, למיין טבלה לפי מחיר ולהזין סכום, ולהעתיק קודים מחלון שני. לכל משימה נמדדים זמן כולל, מספר צעדים, זמן מודל, זמן עד התגובה הראשונה, זמן ביצוע, טוקנים וציון דיוק. הדוח נשמר ב-`%APPDATA%\Freefall\benchmarks`. אם תשלח לי את הקובץ, אוכל לראות איפה הזמן הולך.
 
 ### מגבלות ידועות
 
@@ -87,9 +89,11 @@ It is an original, clean-room build modelled on the publicly described behaviour
 - **Speeds.** Default / Fast / Fastest change the thinking effort, the provider's fast mode, the screenshot budget and the settle delays. After every batch a fresh screenshot is attached to the last result, which saves one round trip per step.
 - **Privacy.** Screenshots and audio never touch the disk. There is an optional text-only action log (`%APPDATA%\Freefall\logs`).
 - **Blocked apps.** The agent refuses to operate apps on this list (password managers by default).
+- **Reads the screen as structure.** Windows UI Automation gives the model the active window's buttons, fields, menus, list items and checkboxes, with names, values and exact boxes. The list is attached to screenshots, except in Fastest, where it's available on request via `ui_elements`. The model acts by id with `element_action`: click, invoke, set_value (fills a field instantly), toggle, select, expand. Password fields are never read or filled.
+- **Pipelined execution.** Each action starts as soon as the model finishes writing it, while the rest of the turn is still being generated. If you interrupt mid-turn, the model is told which actions already ran.
 - **Precise drawing.** The `draw_path` tool draws whole strokes, curves (`smooth`) and closed shapes in one call, and always releases the button, even when stopped mid-drawing. After drawing or zooming, screenshots switch to full resolution (1:1 pixels on 1080p and 1440p screens) for the next few steps.
 - **Paste instead of type.** The `paste_text` tool pastes long or exact content (paragraphs, code, tab-separated tables, Excalidraw shape JSON) in one action. Your previous clipboard text is restored, and the paste is kept out of Windows clipboard history.
-- **Benchmark.** `--benchmark` measures speed and accuracy on fixed offline tasks (see below).
+- **Benchmark.** `--benchmark` measures speed and accuracy on six fixed offline tasks (see below).
 - **Two providers.** Claude via the Messages API `computer_toolset_20260801` (adaptive thinking with progress updates, server-side refusal fallback, fast mode), or OpenAI via the Responses API `computer` tool.
 
 ### Install & run
@@ -111,13 +115,16 @@ python -m freefall --benchmark --tasks draw --provider openai --model <model>
 python -m freefall --benchmark --scripted               # no model, checks the harness
 ```
 
-A benchmark window runs three tasks:
+A benchmark window runs six tasks:
 
 - **draw:** copy an original test emblem into an empty square. Scored as F1 of the drawn ink against the outline, within a 2.5% tolerance.
 - **type:** enter a mixed Hebrew and English paragraph exactly.
 - **click:** click eight numbered targets in order.
+- **form:** fill nine fields of different kinds (text, dropdown, radio, checkbox, notes), then submit.
+- **table:** sort a table by price, highest first (two header clicks), then enter the column total.
+- **windows:** copy five codes from a second window into the main one.
 
-Per task it reports wall time, steps, model time, mean time to first token, execution time, tokens and the accuracy score. The JSON report goes to `%APPDATA%\Freefall\benchmarks`.
+Per task it reports wall time, steps, model time, mean time to first token, non-overlapped execution time, pipelined actions, tokens and the accuracy score. The JSON report goes to `%APPDATA%\Freefall\benchmarks`.
 
 ### Architecture
 
@@ -128,7 +135,8 @@ freefall/
   agent/base.py        provider-neutral interface + system prompt
   agent/anthropic_backend.py   Claude computer toolset
   agent/openai_backend.py      OpenAI Responses `computer` tool
-  executor.py          runs actions; drawing, paste, precise mode; blocked apps
+  executor.py          runs actions; drawing, paste, precise mode, elements; blocked apps
+  uia.py               Windows UI Automation: element lists and element actions
   bench.py             offline speed/accuracy benchmark
   actions.py           provider-neutral actions + key-name parsing
   winput.py            SendInput driver (Unicode typing, tagged events)

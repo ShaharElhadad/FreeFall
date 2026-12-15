@@ -110,7 +110,8 @@ class Action:
     kind: str
     # kinds: click, double_click, triple_click, mouse_down, mouse_up, move, drag,
     #        scroll, key, hold_key, type, wait, screenshot, zoom, cursor_position,
-    #        path (draw_path tool), paste (paste_text tool)
+    #        path (draw_path tool), paste (paste_text tool),
+    #        ui_list (ui_elements tool), element (element_action tool)
     x: Optional[float] = None
     y: Optional[float] = None
     button: str = "left"  # left | right | middle | back | forward
@@ -126,6 +127,8 @@ class Action:
     strokes: list[list[tuple[float, float]]] = field(default_factory=list)  # path
     closed: list[bool] = field(default_factory=list)  # path, per stroke
     smooth: bool = False  # path
+    element_id: Optional[int] = None  # element
+    element_action: str = ""  # element: click, invoke, set_value, ...
 
     @property
     def has_point(self) -> bool:
@@ -160,6 +163,11 @@ class Action:
         if k == "path":
             n = sum(len(st) for st in self.strokes)
             return f"Draw {len(self.strokes)} stroke{'s' if len(self.strokes) != 1 else ''} ({n} points)"
+        if k == "ui_list":
+            return f'List UI elements{" matching " + repr(self.text) if self.text else ""}'
+        if k == "element":
+            extra = f' "{(self.text or "")[:30]}"' if self.element_action == "set_value" else ""
+            return f"{self.element_action.replace('_', ' ').capitalize()} element #{self.element_id}{extra}"
         if k == "paste":
             t = self.text or ""
             return f"Paste {len(t)} characters"

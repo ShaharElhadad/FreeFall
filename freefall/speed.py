@@ -21,6 +21,7 @@ class SpeedProfile:
     jpeg_quality: int
     settle_seconds: float  # pause after an action batch before the screenshot
     type_chunk_delay: float  # pause between typed chunks
+    ui_auto: bool = True  # attach the UI element list to every screenshot
 
 
 SPEEDS: dict[str, SpeedProfile] = {
@@ -56,6 +57,7 @@ SPEEDS: dict[str, SpeedProfile] = {
         jpeg_quality=75,
         settle_seconds=0.08,
         type_chunk_delay=0.0,
+        ui_auto=False,  # elements on request only: fewer tokens per step
     ),
 }
 

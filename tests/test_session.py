@@ -213,11 +213,12 @@ def test_error_and_refusal(executor):
     assert ev.replies and ev.states[-1] == State.DONE
 
 
-def test_step_cap_answers_pending(executor):
+def test_step_cap_stops_without_extra_model_call(executor):
     s, be, ev = make(executor, [StepResult([click("a")], ""), StepResult([click("b")], "")], max_steps=1)
     s.submit("x")
     s.wait(5)
-    assert ev.errors and be.log[-1][0] == "results" and be.log[-1][1][0][0] == "b"
+    assert ev.errors and be.log[-1][0] == "results" and be.log[-1][1][0][0] == "a"
+    assert len(be.steps) == 1  # the second step was never requested
 
 
 def test_frames_for_every_computer_call_when_required(executor):

@@ -208,6 +208,7 @@ class OpenAIBackend(Backend):
             }
         response = None
         failure: Optional[str] = None
+        self._kinds = {}
         t0 = time.perf_counter()
         first: Optional[float] = None
         stream = self.client.responses.create(**kw)
@@ -223,6 +224,10 @@ class OpenAIBackend(Backend):
                     cb.on_text(_get(event, "delta", ""))
                 elif et == "response.reasoning_summary_text.delta":
                     cb.on_note(_get(event, "delta", ""))
+                elif et == "response.output_item.done" and cb.on_call is not None:
+                    call = self._item_to_call(_get(event, "item"))
+                    if call is not None:
+                        cb.on_call(call)
                 elif et == "response.completed":
                     response = _get(event, "response")
                 elif et in ("response.failed", "response.incomplete"):
@@ -254,45 +259,51 @@ class OpenAIBackend(Backend):
             result.output_tokens = _get(usage, "output_tokens")
         return result
 
+    def _item_to_call(self, item) -> Optional[ToolCall]:
+        """One complete output item -> ToolCall, or None (also used mid-stream)."""
+        it = _get(item, "type")
+        if it == "computer_call":
+            call_id = _get(item, "call_id")
+            self._kinds[call_id] = "computer"
+            raw = _get(item, "actions") or ([_get(item, "action")] if _get(item, "action") else [])
+            checks = [
+                {"id": _get(c, "id"), "code": _get(c, "code"), "message": _get(c, "message")}
+                for c in (_get(item, "pending_safety_checks") or [])
+            ]
+            try:
+                return ToolCall(call_id, "computer", [openai_action_to_action(a) for a in raw], safety_checks=checks)
+            except (ValueError, TypeError) as e:
+                return ToolCall(call_id, "computer", error=str(e), safety_checks=checks)
+        if it == "function_call":
+            call_id = _get(item, "call_id")
+            name = _get(item, "name")
+            self._kinds[call_id] = "function"
+            try:
+                args = json.loads(_get(item, "arguments") or "{}")
+            except ValueError as e:
+                return ToolCall(call_id, "unknown" if name not in ACTION_TOOLS and name != CONFIRM_TOOL_NAME
+                                else ("action" if name in ACTION_TOOLS else "confirm"), error=f"bad arguments: {e}")
+            if name in ACTION_TOOLS:
+                try:
+                    return ToolCall(call_id, "action", [custom_tool_to_action(name, args)])
+                except (ValueError, TypeError, AttributeError) as e:
+                    return ToolCall(call_id, "action", error=str(e))
+            if name == CONFIRM_TOOL_NAME:
+                summary = args.get("summary") if isinstance(args, dict) else None
+                if not isinstance(summary, str) or not summary.strip():
+                    return ToolCall(call_id, "confirm", error="summary must be a non-empty string")
+                return ToolCall(call_id, "confirm", summary=summary.strip())
+            return ToolCall(call_id, "unknown", error=f"Unknown tool {name}")
+        return None
+
     def _parse(self, response) -> StepResult:
         calls: list[ToolCall] = []
         texts: list[str] = []
-        self._kinds = {}
         for item in _get(response, "output") or []:
-            it = _get(item, "type")
-            if it == "computer_call":
-                call_id = _get(item, "call_id")
-                self._kinds[call_id] = "computer"
-                raw = _get(item, "actions") or ([_get(item, "action")] if _get(item, "action") else [])
-                checks = [
-                    {"id": _get(c, "id"), "code": _get(c, "code"), "message": _get(c, "message")}
-                    for c in (_get(item, "pending_safety_checks") or [])
-                ]
-                try:
-                    actions = [openai_action_to_action(a) for a in raw]
-                    calls.append(ToolCall(call_id, "computer", actions, safety_checks=checks))
-                except (ValueError, TypeError) as e:
-                    calls.append(ToolCall(call_id, "computer", error=str(e), safety_checks=checks))
-            elif it == "function_call":
-                call_id = _get(item, "call_id")
-                self._kinds[call_id] = "function"
-                if _get(item, "name") in ACTION_TOOLS:
-                    try:
-                        args = json.loads(_get(item, "arguments") or "{}")
-                        calls.append(ToolCall(call_id, "action", [custom_tool_to_action(_get(item, "name"), args)]))
-                    except (ValueError, TypeError, AttributeError) as e:
-                        calls.append(ToolCall(call_id, "action", error=str(e)))
-                    continue
-                if _get(item, "name") != CONFIRM_TOOL_NAME:
-                    calls.append(ToolCall(call_id, "unknown", error=f"Unknown tool {_get(item, 'name')}"))
-                    continue
-                try:
-                    args = json.loads(_get(item, "arguments") or "{}")
-                    summary = str(args["summary"]).strip()
-                    calls.append(ToolCall(call_id, "confirm", summary=summary))
-                except (ValueError, KeyError) as e:
-                    calls.append(ToolCall(call_id, "confirm", error=f"bad arguments: {e}"))
-            elif it == "message":
+            call = self._item_to_call(item)
+            if call is not None:
+                calls.append(call)
+            elif _get(item, "type") == "message":
                 for part in _get(item, "content") or []:
                     if _get(part, "type") == "output_text":
                         texts.append(_get(part, "text", ""))

@@ -1,9 +1,12 @@
 """`freefall --benchmark`: measure speed and accuracy on fixed, offline tasks.
 
-A benchmark window shows three tasks, one at a time:
-  draw  - copy a shape from the left square into the empty square on the right
-  type  - type a given paragraph (Hebrew + English) into a text box
-  click - click eight numbered targets in order
+A benchmark window shows these tasks, one at a time:
+  draw    - copy a shape from the left square into the empty square on the right
+  type    - type a given paragraph (Hebrew + English) into a text box
+  click   - click eight numbered targets in order
+  form    - fill a nine-field form (text, dropdown, radio, checkbox, notes) and submit
+  table   - sort a table by price, highest first, and enter the column total
+  windows - copy codes from a second window into the main one
 
 Everything happens inside Freefall's own window, so results are reproducible
 and need nothing but an API key. Each run reports wall time, steps, model time,
@@ -29,11 +32,21 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
+    QPushButton,
+    QRadioButton,
     QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -47,7 +60,7 @@ from .screen import ScreenCapturer
 from .session import Session, SessionEvents
 from .winput import default_driver
 
-TASKS = ("draw", "type", "click")
+TASKS = ("draw", "type", "click", "form", "table", "windows")
 
 PARAGRAPH = (
     "Freefall benchmark, line one: the quick brown fox checks 42 boxes.\n"
@@ -68,7 +81,49 @@ PROMPTS = {
         "In the 'Freefall Benchmark' window, click the numbered circles in order from 1 to 8, "
         "once each. Reply 'done' when finished."
     ),
+    "form": (
+        "In the 'Freefall Benchmark' window, fill in the registration form with the details shown "
+        "in the 'Customer details' card, exactly as written, then click Submit. Reply 'done' when finished."
+    ),
+    "table": (
+        "In the 'Freefall Benchmark' window, sort the table by Price from highest to lowest, then "
+        "type the sum of the Qty column into the 'Total quantity' field and press Enter. "
+        "Reply 'done' when finished."
+    ),
+    "windows": (
+        "Copy the five codes shown in the 'Freefall Codes' window into the text box in the "
+        "'Freefall Benchmark' window, one per line in the same order, then click Done. "
+        "Reply 'done' when finished."
+    ),
 }
+
+FORM_DATA = {
+    "Full name": "נועה לוי",
+    "Email": "noa.levi@example.com",
+    "Phone": "050-555-0142",
+    "City": "Haifa",
+    "Country": "Israel",
+    "Plan": "Pro",
+    "Newsletter": "Yes",
+    "Start date": "2027-01-15",
+    "Notes": "Call after 16:00 and ask for the blue model.",
+}
+COUNTRIES = ["Choose…", "Canada", "France", "Germany", "Israel", "Japan", "Spain"]
+PLANS = ["Basic", "Pro", "Team"]
+
+
+def table_rows(seed: int = 11) -> list[tuple[str, int, float]]:
+    rng = random.Random(seed)
+    names = ["Lamp", "Kettle", "Notebook", "Cable", "Mug", "Chair", "Plant pot",
+             "Stapler", "Headset", "Backpack", "Clock", "Scarf"]
+    prices = rng.sample(range(500, 9999), len(names))
+    return [(n, rng.randint(1, 20), p / 100) for n, p in zip(names, prices)]
+
+
+def window_codes(seed: int = 5) -> list[str]:
+    rng = random.Random(seed)
+    letters = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    return [f"{rng.choice(letters)}{rng.choice(letters)}-{rng.randint(1000, 9999)}" for _ in range(5)]
 
 DRAW_SIZE = 460  # logical pixels of each square
 
@@ -243,6 +298,192 @@ class ClickBoard(QWidget):
                 "misses": sum(1 for c in self.clicks if c is None)}
 
 
+class FormPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        outer = QHBoxLayout(self)
+        card = QLabel("<b>Customer details</b><br><br>" + "<br>".join(
+            f"{k}: <b>{v}</b>" for k, v in FORM_DATA.items()))
+        card.setStyleSheet("font-size: 17px; background: #f2f2f7; padding: 16px;")
+        card.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        outer.addWidget(card, 1)
+        form = QWidget()
+        fl = QFormLayout(form)
+        fl.setVerticalSpacing(14)
+        self.fields: dict[str, QWidget] = {}
+        for key in ("Full name", "Email", "Phone", "City"):
+            w = QLineEdit()
+            w.setAccessibleName(key)
+            fl.addRow(key, w)
+            self.fields[key] = w
+        self.country = QComboBox()
+        self.country.addItems(COUNTRIES)
+        self.country.setAccessibleName("Country")
+        fl.addRow("Country", self.country)
+        plan_box = QWidget()
+        pl = QHBoxLayout(plan_box)
+        pl.setContentsMargins(0, 0, 0, 0)
+        self.plans = QButtonGroup(self)
+        for name in PLANS:
+            rb = QRadioButton(name)
+            rb.setAccessibleName(name)
+            self.plans.addButton(rb)
+            pl.addWidget(rb)
+        fl.addRow("Plan", plan_box)
+        self.newsletter = QCheckBox("Send me the newsletter")
+        self.newsletter.setAccessibleName("Newsletter")
+        fl.addRow("Newsletter", self.newsletter)
+        self.start = QLineEdit()
+        self.start.setPlaceholderText("YYYY-MM-DD")
+        self.start.setAccessibleName("Start date")
+        fl.addRow("Start date", self.start)
+        self.notes = QPlainTextEdit()
+        self.notes.setAccessibleName("Notes")
+        self.notes.setFixedHeight(90)
+        fl.addRow("Notes", self.notes)
+        self.submit = QPushButton("Submit")
+        self.submit.setAccessibleName("Submit")
+        self.submit.clicked.connect(self._on_submit)
+        fl.addRow("", self.submit)
+        form.setStyleSheet("font-size: 16px;")
+        outer.addWidget(form, 2)
+        self.submitted: Optional[dict] = None
+
+    def values(self) -> dict:
+        checked = self.plans.checkedButton()
+        return {
+            **{k: w.text().strip() for k, w in self.fields.items()},
+            "Country": self.country.currentText(),
+            "Plan": checked.text() if checked else "",
+            "Newsletter": "Yes" if self.newsletter.isChecked() else "No",
+            "Start date": self.start.text().strip(),
+            "Notes": self.notes.toPlainText().strip(),
+        }
+
+    def _on_submit(self):
+        self.submitted = self.values()
+
+    def clear(self):
+        for w in self.fields.values():
+            w.clear()
+        self.country.setCurrentIndex(0)
+        self.plans.setExclusive(False)
+        for b in self.plans.buttons():
+            b.setChecked(False)
+        self.plans.setExclusive(True)
+        self.newsletter.setChecked(False)
+        self.start.clear()
+        self.notes.clear()
+        self.submitted = None
+
+    def score(self) -> dict:
+        got = self.submitted or {}
+        correct = sum(1 for k, v in FORM_DATA.items() if got.get(k) == v)
+        return {"correct": correct, "of": len(FORM_DATA), "submitted": self.submitted is not None,
+                "wrong": [k for k, v in FORM_DATA.items() if self.submitted is not None and got.get(k) != v]}
+
+
+class TablePage(QWidget):
+    PRICE_COL = 2
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Item", "Qty", "Price"])
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setStyleSheet("font-size: 15px;")
+        self.table.setAccessibleName("Products")
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Total quantity"))
+        self.total = QLineEdit()
+        self.total.setAccessibleName("Total quantity")
+        self.total.setFixedWidth(160)
+        self.total.returnPressed.connect(self._on_total)
+        row.addWidget(self.total)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.entered: Optional[str] = None
+        self.clear()
+
+    def clear(self):
+        self.table.setSortingEnabled(False)
+        rows = table_rows()
+        self.table.setRowCount(len(rows))
+        for r, (name, qty, price) in enumerate(rows):
+            self.table.setItem(r, 0, QTableWidgetItem(name))
+            q = QTableWidgetItem()
+            q.setData(Qt.DisplayRole, qty)
+            self.table.setItem(r, 1, q)
+            p = QTableWidgetItem()
+            p.setData(Qt.DisplayRole, price)
+            self.table.setItem(r, 2, p)
+        hdr = self.table.horizontalHeader()
+        hdr.setSortIndicator(0, Qt.AscendingOrder)
+        # a first click on Price sorts ascending, so highest-first needs a second click
+        self.table.horizontalHeaderItem(self.PRICE_COL).setData(Qt.InitialSortOrderRole, Qt.AscendingOrder)
+        self.table.setSortingEnabled(True)
+        self.table.sortItems(0, Qt.AscendingOrder)
+        self.total.clear()
+        self.entered = None
+
+    def _on_total(self):
+        self.entered = self.total.text().strip()
+
+    def prices_in_view(self) -> list[float]:
+        return [float(self.table.item(r, self.PRICE_COL).data(Qt.DisplayRole)) for r in range(self.table.rowCount())]
+
+    def score(self) -> dict:
+        prices = self.prices_in_view()
+        expected = str(sum(q for _, q, _ in table_rows()))
+        return {"sorted_desc": all(a >= b for a, b in zip(prices, prices[1:])),
+                "total_correct": self.entered == expected, "entered": self.entered}
+
+
+class CodesWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Freefall Codes")
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Codes to copy:"))
+        self.view = QPlainTextEdit("\n".join(window_codes()))
+        self.view.setReadOnly(True)
+        self.view.setStyleSheet("font-size: 20px; font-family: Consolas, monospace;")
+        self.view.setAccessibleName("Codes")
+        lay.addWidget(self.view)
+
+
+class WindowsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Codes from the 'Freefall Codes' window, one per line:"))
+        self.box = QPlainTextEdit()
+        self.box.setStyleSheet("font-size: 18px; border: 2px solid #0a84ff;")
+        self.box.setAccessibleName("Codes box")
+        lay.addWidget(self.box, 1)
+        self.done = QPushButton("Done")
+        self.done.setAccessibleName("Done")
+        self.done.clicked.connect(self._on_done)
+        lay.addWidget(self.done, 0, Qt.AlignLeft)
+        self.finished: Optional[list[str]] = None
+
+    def _on_done(self):
+        self.finished = [l.strip() for l in self.box.toPlainText().splitlines() if l.strip()]
+
+    def clear(self):
+        self.box.clear()
+        self.finished = None
+
+    def score(self) -> dict:
+        got = self.finished or []
+        codes = window_codes()
+        return {"matched": sum(1 for c in codes if c in got), "of": len(codes),
+                "in_order": got == codes, "done": self.finished is not None}
+
+
+
 class BenchWindow(QWidget):
     def __init__(self):
         super().__init__()
@@ -286,22 +527,55 @@ class BenchWindow(QWidget):
         cl.addStretch(1)
         self.stack.addWidget(clk)
 
+        self.form = FormPage()
+        self.stack.addWidget(self.form)
+        self.table_page = TablePage()
+        self.stack.addWidget(self.table_page)
+        self.windows_page = WindowsPage()
+        self.stack.addWidget(self.windows_page)
+        self.codes = CodesWindow()
+        self._full_geometry = None
+
     def show_task(self, task: str) -> None:
         self.canvas.clear()
         self.editor.clear()
         self.board.clear()
+        self.form.clear()
+        self.table_page.clear()
+        self.windows_page.clear()
         self.stack.setCurrentIndex(TASKS.index(task))
+        self._arrange(task == "windows")
         self.title.setText({
             "draw": "Copy the drawing on the left into the empty square on the right.",
             "type": "Type the text below into the text box.",
             "click": "Click the circles in order, 1 to 8.",
+            "form": "Fill in the form with the customer details, then click Submit.",
+            "table": "Sort by Price, highest first, then enter the total quantity and press Enter.",
+            "windows": "Copy the codes from the 'Freefall Codes' window into the box below, then click Done.",
         }[task])
+
+    def _arrange(self, two_windows: bool) -> None:
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        g = screen.availableGeometry()
+        if two_windows:
+            self.setGeometry(g.x(), g.y(), int(g.width() * 0.6), g.height())
+            self.codes.setGeometry(g.x() + int(g.width() * 0.64), g.y() + 120, int(g.width() * 0.32), 360)
+            self.codes.show()
+        else:
+            self.codes.hide()
+            self.setGeometry(g)
 
     def score(self, task: str) -> dict:
         if task == "draw":
             return score_drawing(self.canvas.strokes)
         if task == "type":
             return score_typing(PARAGRAPH, self.editor.toPlainText())
+        if task == "form":
+            return self.form.score()
+        if task == "table":
+            return self.table_page.score()
+        if task == "windows":
+            return self.windows_page.score()
         return self.board.score()
 
     # logical widget coordinates -> physical screen pixels
@@ -362,10 +636,64 @@ class ScriptedPlayer(Backend):
                 ToolCall("t1", "computer", [Action("click", x, y)]),
                 ToolCall("t2", "action", [custom_tool_to_action("paste_text", {"text": PARAGRAPH})]),
             ]
-        else:
+        elif task == "click":
             calls = [ToolCall(f"c{i}", "computer", [Action("click", *self._model_xy(self.w.board, tx, ty))])
                      for i, (tx, ty) in enumerate(self.w.board.targets)]
+        elif task == "form":
+            calls = self._form_calls()
+        elif task == "table":
+            calls = self._table_calls()
+        else:
+            calls = self._windows_calls()
         return StepResult(calls, "", model_s=0.0, first_event_s=0.0)
+
+    def _center(self, widget):
+        return self._model_xy(widget, widget.width() / 2, widget.height() / 2)
+
+    def _click(self, cid, widget, x=None, y=None):
+        pt = self._center(widget) if x is None else self._model_xy(widget, x, y)
+        return ToolCall(cid, "computer", [Action("click", *pt)])
+
+    def _paste(self, cid, text):
+        return ToolCall(cid, "action", [custom_tool_to_action("paste_text", {"text": text})])
+
+    def _form_calls(self):
+        f = self.w.form
+        calls = []
+        for i, key in enumerate(("Full name", "Email", "Phone", "City")):
+            calls += [self._click(f"f{i}", f.fields[key]), self._paste(f"p{i}", FORM_DATA[key])]
+        calls += [
+            self._click("cb", f.country),
+            ToolCall("esc", "computer", [Action("key", combo="escape")]),
+            ToolCall("ctry", "computer", [Action("type", text=FORM_DATA["Country"])]),
+            self._click("plan", next(b for b in f.plans.buttons() if b.text() == FORM_DATA["Plan"]), 8, 10),
+            self._click("news", f.newsletter, 8, f.newsletter.height() / 2),
+            self._click("date", f.start), self._paste("pd", FORM_DATA["Start date"]),
+            self._click("notes", f.notes), self._paste("pn", FORM_DATA["Notes"]),
+            self._click("submit", f.submit),
+        ]
+        return calls
+
+    def _table_calls(self):
+        t = self.w.table_page
+        hdr = t.table.horizontalHeader()
+        col = TablePage.PRICE_COL
+        x = hdr.sectionViewportPosition(col) + hdr.sectionSize(col) / 2
+        y = hdr.height() / 2
+        total = str(sum(q for _, q, _ in table_rows()))
+        return [
+            self._click("h1", hdr.viewport(), x, y),
+            ToolCall("w", "computer", [Action("wait", duration=0.4)]),
+            self._click("h2", hdr.viewport(), x, y),
+            self._click("tot", t.total),
+            ToolCall("ty", "computer", [Action("type", text=total)]),
+            ToolCall("en", "computer", [Action("key", combo="enter")]),
+        ]
+
+    def _windows_calls(self):
+        p = self.w.windows_page
+        return [self._click("box", p.box), self._paste("pc", "\n".join(window_codes())),
+                self._click("done", p.done)]
 
 
 # ------------------------------------------------------------------ runner
@@ -415,6 +743,8 @@ def summarize(stats: list[dict]) -> dict:
         "first_event_s_mean": round(sum(first) / len(first), 2) if first else None,
         "exec_s_total": round(sum(s.get("exec_s") or 0 for s in stats), 2),
         "actions": sum(s.get("actions") or 0 for s in stats),
+        "pipelined": sum(s.get("pipelined") or 0 for s in stats),
+        "ui_s_total": round(sum(s.get("ui_s") or 0 for s in stats), 2),
         "precise_steps": sum(1 for s in stats if s.get("precise")),
         "input_tokens": sum(s.get("input_tokens") or 0 for s in stats),
         "output_tokens": sum(s.get("output_tokens") or 0 for s in stats),
@@ -535,18 +865,34 @@ def scripted_ok(results: list[dict]) -> bool:
             return False
         if r["task"] == "click" and s["in_order"] != s["of"]:
             return False
+        if r["task"] == "form" and (s["correct"] != s["of"] or not s["submitted"]):
+            return False
+        if r["task"] == "table" and not (s["sorted_desc"] and s["total_correct"]):
+            return False
+        if r["task"] == "windows" and not (s["in_order"] and s["done"]):
+            return False
     return True
 
 
 def format_table(results: list[dict]) -> str:
-    rows = [("task", "run", "score", "wall s", "steps", "model s", "1st token s", "exec s", "out tok")]
+    rows = [("task", "run", "score", "wall s", "steps", "model s", "1st token s", "exec s", "pipelined", "out tok")]
     for r in results:
         s = r["score"]
-        score = (f"F1 {s['f1']}" if r["task"] == "draw"
-                 else f"sim {s['similarity']}{' exact' if s['exact'] else ''}" if r["task"] == "type"
-                 else f"{s['in_order']}/{s['of']} ({s['misses']} miss)")
+        t = r["task"]
+        if t == "draw":
+            score = f"F1 {s['f1']}"
+        elif t == "type":
+            score = f"sim {s['similarity']}{' exact' if s['exact'] else ''}"
+        elif t == "click":
+            score = f"{s['in_order']}/{s['of']} ({s['misses']} miss)"
+        elif t == "form":
+            score = f"{s['correct']}/{s['of']}{' submitted' if s['submitted'] else ' not submitted'}"
+        elif t == "table":
+            score = f"{'sorted' if s['sorted_desc'] else 'unsorted'}, total {'ok' if s['total_correct'] else 'wrong'}"
+        else:
+            score = f"{s['matched']}/{s['of']}{' in order' if s['in_order'] else ''}{'' if s['done'] else ' not done'}"
         rows.append((r["task"], str(r["run"]), score, str(r["wall_s"]), str(r["steps"]),
                      str(r["model_s_total"]), str(r["first_event_s_mean"]), str(r["exec_s_total"]),
-                     str(r["output_tokens"])))
+                     str(r["pipelined"]), str(r["output_tokens"])))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)) for row in rows)

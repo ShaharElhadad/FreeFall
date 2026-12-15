@@ -32,7 +32,7 @@ from .executor import ActionBlocked, Executor
 from .speed import SpeedProfile, get_speed
 
 IDLE_RESET_SECONDS = 15 * 60
-OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait"}
+OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list"}
 
 
 class State(str, Enum):
@@ -89,6 +89,7 @@ class Session:
         attach_screenshots: bool = True,
         max_steps: int = 200,
         log: Optional[ActionLog] = None,
+        pipeline: bool = True,
         foreground: Callable[[], winutil.ForegroundInfo] = winutil.foreground,
     ):
         self._backend_factory = backend_factory
@@ -98,6 +99,7 @@ class Session:
         self.speed_name = speed_name
         self.attach_screenshots = attach_screenshots
         self.max_steps = max_steps
+        self.pipeline = pipeline
         self.log = log or ActionLog(enabled=False)
         self.foreground = foreground
 
@@ -113,6 +115,7 @@ class Session:
         self._last_activity = 0.0
         self.state = State.IDLE
         self._precise_left = 0
+        self._unreported: list[str] = []  # actions done before an interrupted turn
         # Per-step timings of the current/last task (for the benchmark and the log).
         self.stats: list[dict] = []
         self.task_started = 0.0
@@ -266,9 +269,15 @@ class Session:
         self.executor.speed = speed
         self._set_state(State.THINKING)
         frame = self.executor.screenshot()
-        backend.add_user_message(text, frame, note=self._context_note(frame))
+        note = self._context_note(frame)
+        if speed.ui_auto and self.executor.ui_available:
+            ui = self.executor.ui_snapshot(limit=80)
+            if ui:
+                note += "\n" + ui
+        if self._unreported:
+            note = self._flush_unreported() + "\n" + note
+        backend.add_user_message(text, frame, note=note)
 
-        cb = StreamCallbacks(on_note=self.events.note, on_text=self.events.reply_delta)
         steps = 0
         pending: list[ToolCall] = []
         while True:
@@ -279,14 +288,29 @@ class Session:
                 break
             redirect = self._take_redirects()
             if redirect:
+                if self._unreported:
+                    redirect = self._flush_unreported() + " " + redirect
                 backend.add_interruption(redirect)
 
             speed = get_speed(self.speed_name())  # speed can change mid-task
             self.executor.speed = speed
             self._set_state(State.THINKING)
+            batch = _Batch(self, speed)
+            cb = StreamCallbacks(
+                on_note=self.events.note,
+                on_text=self.events.reply_delta,
+                # Pipelining: each action runs as soon as its call is complete,
+                # while the model is still writing the rest of the turn.
+                on_call=batch.run if self.pipeline else None,
+            )
+            precise_step = self.executor.precise  # resolution the model saw this step
+            t_step = time.perf_counter()
             result = backend.step(speed, self._cancel, cb)
 
             if result.cancelled:
+                done = batch.executed_descriptions()
+                if done:  # actions ran before the interruption; the model must know
+                    self._unreported.extend(done)
                 if self._stop.is_set():
                     break
                 continue  # the correction is picked up at the top of the loop
@@ -312,19 +336,22 @@ class Session:
                 return
 
             steps += 1
-            if steps > self.max_steps:
+            if steps > self.max_steps and not batch.results:
                 pending = result.calls
                 self.events.error(f"Stopped after {self.max_steps} steps.")
                 break
 
             t_exec = time.perf_counter()
-            precise_step = self.executor.precise  # resolution the model saw this step
-            results = self._execute(result.calls, speed)
+            results = batch.finish(result.calls)
             stat = {
                 "step": steps,
                 "model_s": result.model_s,
                 "first_event_s": result.first_event_s,
+                # execution that did not overlap the model's output
                 "exec_s": round(time.perf_counter() - t_exec, 3),
+                "pipelined": batch.early_count,
+                "step_s": round(time.perf_counter() - t_step, 3),
+                "ui_s": round(batch.ui_s, 3),
                 "calls": len(result.calls),
                 "actions": sum(len(c.actions) for c in result.calls),
                 "input_tokens": result.input_tokens,
@@ -334,6 +361,9 @@ class Session:
             self.stats.append(stat)
             self.log.write("timing", **stat)
             backend.add_results(results, self._take_redirects())
+            if steps >= self.max_steps:
+                self.events.error(f"Stopped after {self.max_steps} steps.")
+                break
 
         # Stopped (or step cap): answer any calls the model is waiting on so
         # the conversation stays valid for a follow-up instruction.
@@ -342,6 +372,11 @@ class Session:
                 [self._skipped(c, NOT_EXECUTED_STOPPED) for c in pending], None
             )
         self._set_state(State.IDLE, "Stopped")
+
+    def _flush_unreported(self) -> str:
+        done = "; ".join(self._unreported)
+        self._unreported = []
+        return f"[Before the interruption you had already done: {done}.]"
 
     # ------------------------------------------------------------ execution
 
@@ -366,118 +401,156 @@ class Session:
         return approved
 
     def _execute(self, calls: list[ToolCall], speed: SpeedProfile) -> list[CallResult]:
-        results: list[CallResult] = []
-        failed = False
-        acted = False
+        return _Batch(self, speed).finish(calls)
 
-        for call in calls:
-            if self._stop.is_set():
-                results.append(CallResult(call.id, False, NOT_EXECUTED_STOPPED))
-                continue
-            if failed:
-                results.append(CallResult(call.id, False, NOT_EXECUTED_FAILED))
-                continue
-            if self._redirects:
-                results.append(CallResult(call.id, False, NOT_EXECUTED_INTERRUPTED))
-                continue
-            self._wait_if_paused()
-            if self._stop.is_set():
-                results.append(CallResult(call.id, False, NOT_EXECUTED_STOPPED))
-                continue
 
-            if call.error:
-                results.append(CallResult(call.id, False, f"Error: {call.error}"))
-                failed = True
-                continue
+class _Batch:
+    """Runs one model turn's calls, in order, possibly while the turn is still
+    streaming (`run` per call), then attaches the follow-up screenshot (`finish`)."""
 
-            if call.kind == "confirm":
-                ok = self._confirm(call.summary)
-                text = (
-                    "The user approved. Go ahead."
-                    if ok
-                    else "The user declined. Do not take this action; ask what they would like instead."
-                )
-                results.append(CallResult(call.id, True, text))
-                continue
+    def __init__(self, session: "Session", speed: SpeedProfile):
+        self.s = session
+        self.speed = speed
+        self.results: dict[str, CallResult] = {}
+        self.calls: list[ToolCall] = []
+        self.failed = False
+        self.acted = False
+        self.detail = False
+        self.early_count = 0
+        self.ui_s = 0.0
+        self._finishing = False
 
-            if call.kind not in ("computer", "action"):
-                results.append(CallResult(call.id, False, "Unknown tool."))
-                failed = True
-                continue
+    def executed_descriptions(self) -> list[str]:
+        out = []
+        for c in self.calls:
+            r = self.results.get(c.id)
+            if r is not None and r.ok and c.kind in ("computer", "action"):
+                out.extend(a.describe() for a in c.actions)
+        return out
 
-            ack: list[dict] = []
-            if call.safety_checks:
-                summary = " ".join(c.get("message") or c.get("code") or "" for c in call.safety_checks).strip()
-                if not self._confirm(summary or "The model flagged this step for your approval."):
-                    results.append(CallResult(call.id, False, "The user declined the safety check."))
-                    failed = True
-                    continue
-                ack = call.safety_checks
+    def run(self, call: ToolCall) -> None:
+        if call.id in self.results:
+            return
+        if not self._finishing:
+            self.early_count += 1
+        self.calls.append(call)
+        self.results[call.id] = self._run_one(call)
 
-            self._set_state(State.ACTING)
-            res = CallResult(call.id, True, "OK", acknowledged_safety_checks=ack)
-            for action in call.actions:
-                if self._stop.is_set() or self._redirects:
-                    res.ok, res.text = False, (NOT_EXECUTED_STOPPED if self._stop.is_set() else NOT_EXECUTED_INTERRUPTED)
-                    break
-                desc = action.describe()
-                self.events.action(desc)
-                self.log.write("action", description=desc)
-                try:
-                    r = self.executor.run(action)
-                except ActionBlocked as e:
-                    res.ok, res.text = False, str(e)
-                    failed = True
-                    break
-                except Exception as e:
-                    res.ok, res.text = False, f"Action failed: {e}"
-                    failed = True
-                    break
-                if action.kind not in OBSERVE_ONLY:
-                    acted = True
-                if r.frame is not None:
-                    res.frame = r.frame
-                if r.text and r.text != "OK":
-                    res.text = r.text
-                if not r.ok:
-                    res.ok = False
-                    failed = True
-                    break
-            results.append(res)
+    def _run_one(self, call: ToolCall) -> CallResult:
+        s = self.s
+        if s._stop.is_set():
+            return CallResult(call.id, False, NOT_EXECUTED_STOPPED)
+        if self.failed:
+            return CallResult(call.id, False, NOT_EXECUTED_FAILED)
+        if s._redirects:
+            return CallResult(call.id, False, NOT_EXECUTED_INTERRUPTED)
+        s._wait_if_paused()
+        if s._stop.is_set():
+            return CallResult(call.id, False, NOT_EXECUTED_STOPPED)
+
+        if call.error:
+            self.failed = True
+            return CallResult(call.id, False, f"Error: {call.error}")
+
+        if call.kind == "confirm":
+            ok = s._confirm(call.summary)
+            text = (
+                "The user approved. Go ahead."
+                if ok
+                else "The user declined. Do not take this action; ask what they would like instead."
+            )
+            return CallResult(call.id, True, text)
+
+        if call.kind not in ("computer", "action"):
+            self.failed = True
+            return CallResult(call.id, False, "Unknown tool.")
+
+        ack: list[dict] = []
+        if call.safety_checks:
+            summary = " ".join(c.get("message") or c.get("code") or "" for c in call.safety_checks).strip()
+            if not s._confirm(summary or "The model flagged this step for your approval."):
+                self.failed = True
+                return CallResult(call.id, False, "The user declined the safety check.")
+            ack = call.safety_checks
+
+        s._set_state(State.ACTING)
+        res = CallResult(call.id, True, "OK", acknowledged_safety_checks=ack)
+        for action in call.actions:
+            if s._stop.is_set() or s._redirects:
+                res.ok, res.text = False, (NOT_EXECUTED_STOPPED if s._stop.is_set() else NOT_EXECUTED_INTERRUPTED)
+                break
+            desc = action.describe()
+            s.events.action(desc)
+            s.log.write("action", description=desc)
+            try:
+                r = s.executor.run(action)
+            except ActionBlocked as e:
+                res.ok, res.text = False, str(e)
+                self.failed = True
+                break
+            except Exception as e:
+                res.ok, res.text = False, f"Action failed: {e}"
+                self.failed = True
+                break
+            if action.kind not in OBSERVE_ONLY:
+                self.acted = True
+            if action.kind in ("path", "zoom"):
+                self.detail = True
+            if r.frame is not None:
+                res.frame = r.frame
+            if r.text and r.text != "OK":
+                res.text = r.text
+            if not r.ok:
+                res.ok = False
+                self.failed = True
+                break
+        return res
+
+    def finish(self, calls: list[ToolCall]) -> list[CallResult]:
+        self._finishing = True
+        for c in calls:
+            self.run(c)
+        results = [self.results[c.id] for c in calls]
 
         # Precise mode: full-resolution screenshots for a few steps after
         # drawing or zooming, so fine coordinates map 1:1 to the screen.
-        detail_work = any(a.kind in ("path", "zoom") for c in calls for a in c.actions)
-        self._precise_left = 3 if detail_work else max(self._precise_left - 1, 0)
-        self.executor.precise = self._precise_left > 0
+        s = self.s
+        s._precise_left = 3 if self.detail else max(s._precise_left - 1, 0)
+        s.executor.precise = s._precise_left > 0
 
         computer_results = [r for r, c in zip(results, calls) if c.kind == "computer"]
         screen_results = [r for r, c in zip(results, calls) if c.kind in ("computer", "action")]
-        self._attach_screens(computer_results, screen_results, acted, speed)
+        self._attach_screens(computer_results, screen_results)
         return results
 
-    def _attach_screens(self, computer_results: list[CallResult], screen_results: list[CallResult],
-                        acted: bool, speed: SpeedProfile) -> None:
-        needs_all = getattr(self.backend, "needs_frame_per_computer_call", False)
-        if not screen_results or self._stop.is_set():
+    def _attach_screens(self, computer_results: list[CallResult], screen_results: list[CallResult]) -> None:
+        s = self.s
+        needs_all = getattr(s.backend, "needs_frame_per_computer_call", False)
+        if not screen_results or s._stop.is_set():
             if needs_all:
                 for r in computer_results:
                     if r.frame is None:
-                        r.frame = self.executor.screenshot()
+                        r.frame = s.executor.screenshot()
             return
-        allowed = self.attach_screenshots and getattr(self.backend, "allows_images_in_action_results", True)
+        allowed = s.attach_screenshots and getattr(s.backend, "allows_images_in_action_results", True)
         targets = computer_results if needs_all else screen_results
         if not targets:  # OpenAI with only custom-tool calls: function outputs carry no image
             return
         # Attach to the last call that actually ran; "Not executed" texts stay verbatim.
         ran = [r for r in targets if not (r.text or "").startswith("Not executed")]
         last = ran[-1] if ran else targets[-1]
-        if not (needs_all or (allowed and acted and last.frame is None)):
+        if not (needs_all or (allowed and self.acted and last.frame is None)):
             return
-        if acted:
-            time.sleep(speed.settle_seconds)  # let the UI react
-        frame = self.executor.screenshot()
-        note = f" Screen after these actions is attached. Active window: {self.foreground().describe()}."
+        if self.acted:
+            time.sleep(self.speed.settle_seconds)  # let the UI react
+        frame = s.executor.screenshot()
+        note = f" Screen after these actions is attached. Active window: {s.foreground().describe()}."
+        if self.speed.ui_auto and s.executor.ui_available and self.acted:
+            t0 = time.perf_counter()
+            ui = s.executor.ui_snapshot(limit=80)
+            self.ui_s = time.perf_counter() - t0
+            if ui:
+                note += "\n" + ui
         if needs_all:
             for r in computer_results:
                 if r.frame is None:

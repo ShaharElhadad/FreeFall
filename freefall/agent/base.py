@@ -94,10 +94,52 @@ PASTE_TOOL_SCHEMA = {
     "additionalProperties": False,
 }
 
+UI_LIST_TOOL_NAME = "ui_elements"
+UI_LIST_TOOL_DESCRIPTION = (
+    "List the interactive elements of the active window from Windows UI Automation: "
+    "buttons, fields, links, menu items, list items, tabs, checkboxes and so on, each "
+    "with an id, its name, its current value and its box in screenshot coordinates. "
+    "With a query, search names and values (static text included). More precise and "
+    "faster than zooming to read controls. Ids refer to the latest list only."
+)
+UI_LIST_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {"query": {"type": "string", "description": "Optional text to search for in names and values."}},
+    "additionalProperties": False,
+}
+
+ELEMENT_TOOL_NAME = "element_action"
+ELEMENT_TOOL_DESCRIPTION = (
+    "Act on an element by its id from the latest UI element list (from ui_elements or "
+    "attached to a screenshot). click, double_click and right_click move the pointer to "
+    "the element's centre and click. invoke presses a button or link without the mouse. "
+    "set_value replaces a text field's content instantly, which is the fastest way to "
+    "fill forms. toggle flips a checkbox; select picks a list item, radio button or tab; "
+    "expand and collapse open or close combo boxes, menus and tree items; focus moves "
+    "keyboard focus. Use pixel coordinates instead for canvases, custom-drawn UI, or "
+    "anything missing from the list."
+)
+ELEMENT_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "element": {"type": "integer", "description": "Element id from the latest list."},
+        "action": {
+            "type": "string",
+            "enum": ["click", "double_click", "right_click", "invoke", "focus", "set_value",
+                     "toggle", "select", "expand", "collapse"],
+        },
+        "value": {"type": "string", "description": "New text for set_value."},
+    },
+    "required": ["element", "action"],
+    "additionalProperties": False,
+}
+
 # Custom tools that perform screen actions: (description, schema)
 ACTION_TOOLS = {
     DRAW_TOOL_NAME: (DRAW_TOOL_DESCRIPTION, DRAW_TOOL_SCHEMA),
     PASTE_TOOL_NAME: (PASTE_TOOL_DESCRIPTION, PASTE_TOOL_SCHEMA),
+    UI_LIST_TOOL_NAME: (UI_LIST_TOOL_DESCRIPTION, UI_LIST_TOOL_SCHEMA),
+    ELEMENT_TOOL_NAME: (ELEMENT_TOOL_DESCRIPTION, ELEMENT_TOOL_SCHEMA),
 }
 
 MAX_PATH_POINTS = 5000
@@ -118,6 +160,23 @@ def custom_tool_to_action(name: str, inp: dict) -> Action:
         if not isinstance(text, str) or text == "":
             raise ValueError("text must be a non-empty string")
         return Action("paste", text=text)
+    if name == UI_LIST_TOOL_NAME:
+        q = inp.get("query") or ""
+        if not isinstance(q, str):
+            raise ValueError("query must be a string")
+        return Action("ui_list", text=q)
+    if name == ELEMENT_TOOL_NAME:
+        el, act = inp.get("element"), inp.get("action")
+        if isinstance(el, bool) or not isinstance(el, (int, float)) or int(el) != el or el < 1:
+            raise ValueError("element must be a positive integer id")
+        from ..uia import ELEMENT_ACTIONS
+
+        if act not in ELEMENT_ACTIONS:
+            raise ValueError(f"action must be one of {', '.join(ELEMENT_ACTIONS)}")
+        value = inp.get("value")
+        if act == "set_value" and not isinstance(value, str):
+            raise ValueError("set_value needs a string value")
+        return Action("element", element_id=int(el), element_action=act, text=value if isinstance(value, str) else None)
     if name == DRAW_TOOL_NAME:
         strokes_in = inp.get("strokes")
         if not isinstance(strokes_in, list) or not strokes_in:
@@ -173,6 +232,11 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
             "still be changing; use zoom to read small text."
         )
     parts += [
+        f"- Screenshots may come with a list of the active window's UI elements (from "
+        f"Windows UI Automation) with ids, names, values and boxes. For standard controls "
+        f"prefer {ELEMENT_TOOL_NAME} by id: it is exact, and set_value fills a field "
+        f"instantly. Use {UI_LIST_TOOL_NAME} with a query to find something not listed. Fall "
+        "back to pixel coordinates for canvases, custom-drawn UI or missing elements.",
         f"- Use {PASTE_TOOL_NAME} instead of typing anything longer than a short phrase.",
         f"- For drawing, sketching or copying a picture: zoom into the source to read its "
         f"exact geometry, plan the strokes in screenshot coordinates, draw them with "
@@ -257,6 +321,9 @@ class StepResult:
 class StreamCallbacks:
     on_note: Callable[[str], None] = lambda s: None  # progress notes / reasoning summaries
     on_text: Callable[[str], None] = lambda s: None  # user-facing reply text deltas
+    # Called with each tool call as soon as it is complete in the stream, so the
+    # session can run it while the model keeps writing. None = no pipelining.
+    on_call: Optional[Callable[["ToolCall"], None]] = None
 
 
 class Backend(ABC):

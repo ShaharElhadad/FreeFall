@@ -95,6 +95,10 @@ class SettingsDialog(QDialog):
         self.pause_on_input.setChecked(settings.pause_on_user_input)
         self.confirm = QCheckBox("Ask before sending, buying, deleting or changing settings")
         self.confirm.setChecked(settings.confirm_sensitive_actions)
+        self.ui_automation = QCheckBox("Read buttons and fields via UI Automation (more precise)")
+        self.ui_automation.setChecked(settings.ui_automation)
+        self.pipeline = QCheckBox("Start each action while the AI is still planning the next (faster)")
+        self.pipeline.setChecked(settings.pipeline_actions)
         self.max_steps = QSpinBox()
         self.max_steps.setRange(10, 2000)
         self.max_steps.setValue(settings.max_steps)
@@ -106,6 +110,8 @@ class SettingsDialog(QDialog):
         f.addRow("Screen", self.monitor)
         f.addRow(self.pause_on_input)
         f.addRow(self.confirm)
+        f.addRow(self.ui_automation)
+        f.addRow(self.pipeline)
         f.addRow("Max steps per task", self.max_steps)
         f.addRow("Never operate these apps", self.blocked)
         f.addRow(self.keep_log)
@@ -134,6 +140,8 @@ class SettingsDialog(QDialog):
         s.pause_on_user_input = self.pause_on_input.isChecked()
         s.confirm_sensitive_actions = self.confirm.isChecked()
         s.max_steps = self.max_steps.value()
+        s.ui_automation = self.ui_automation.isChecked()
+        s.pipeline_actions = self.pipeline.isChecked()
         s.blocked_apps = [l.strip().lower() for l in self.blocked.toPlainText().splitlines() if l.strip()]
         s.keep_action_log = self.keep_log.isChecked()
         if self.anthropic_key.text().strip():

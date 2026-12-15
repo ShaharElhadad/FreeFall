@@ -55,7 +55,9 @@ class Controller(QObject):
             attach_screenshots=settings.attach_screenshot_after_actions,
             max_steps=settings.max_steps,
             log=self.log,
+            pipeline=settings.pipeline_actions,
         )
+        self.executor.ui_enabled = settings.ui_automation
         self.voice: Optional[VoiceListener] = None
         self.speaker = Speaker(on_busy=self._on_speaking_reply)
         self.hooks = Hooks(
@@ -316,6 +318,8 @@ class Controller(QObject):
             self.capturer.monitor_index = s.monitor
             self.executor.blocked = {a.lower() for a in s.blocked_apps}
             self.session.max_steps = s.max_steps
+            self.session.pipeline = s.pipeline_actions
+            self.executor.ui_enabled = s.ui_automation
             self.log.enabled = s.keep_action_log
             self.hooks.takeover_enabled = s.pause_on_user_input
             self.overlay.speed.setCurrentIndex(max(self.overlay.speed.findData(s.speed), 0))

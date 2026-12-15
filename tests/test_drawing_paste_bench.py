@@ -215,3 +215,56 @@ def test_bench_widgets_record_input():
     QTest.mouseClick(w.board, Qt.LeftButton, Qt.NoModifier, QPoint(1, 1))
     assert w.score("click") == {"in_order": 8, "of": 8, "clicks": 9, "misses": 1}
     w.close()
+
+
+def test_multistep_pages_score_correctly():
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from freefall.bench import FORM_DATA, BenchWindow, table_rows, window_codes
+
+    app = QApplication.instance() or QApplication([])
+    w = BenchWindow()
+    w.show()
+
+    # form: empty submit scores 0, a correct fill scores 9/9
+    w.show_task("form")
+    assert w.score("form")["submitted"] is False
+    f = w.form
+    for k in ("Full name", "Email", "Phone", "City"):
+        f.fields[k].setText(FORM_DATA[k])
+    f.country.setCurrentText(FORM_DATA["Country"])
+    next(b for b in f.plans.buttons() if b.text() == "Pro").setChecked(True)
+    f.newsletter.setChecked(True)
+    f.start.setText(FORM_DATA["Start date"])
+    f.notes.setPlainText(FORM_DATA["Notes"])
+    QTest.mouseClick(f.submit, Qt.LeftButton)
+    assert w.score("form") == {"correct": 9, "of": 9, "submitted": True, "wrong": []}
+
+    # table: first header click sorts ascending, second descending
+    w.show_task("table")
+    t = w.table_page
+    assert not w.score("table")["sorted_desc"]
+    hdr = t.table.horizontalHeader()
+    x = hdr.sectionViewportPosition(2) + hdr.sectionSize(2) // 2
+    QTest.mouseClick(hdr.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(x, hdr.height() // 2))
+    prices = t.prices_in_view()
+    assert prices == sorted(prices)  # ascending after one click
+    QTest.mouseClick(hdr.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(x, hdr.height() // 2))
+    t.total.setText(str(sum(q for _, q, _ in table_rows())))
+    QTest.keyClick(t.total, Qt.Key_Return)
+    sc = w.score("table")
+    assert sc["sorted_desc"] and sc["total_correct"]
+
+    # windows: the codes window is shown only for this task
+    w.show_task("windows")
+    assert w.codes.isVisible()
+    w.windows_page.box.setPlainText("\n".join(window_codes()))
+    QTest.mouseClick(w.windows_page.done, Qt.LeftButton)
+    assert w.score("windows") == {"matched": 5, "of": 5, "in_order": True, "done": True}
+    w.show_task("draw")
+    assert not w.codes.isVisible()
+    w.close()
+    w.codes.close()

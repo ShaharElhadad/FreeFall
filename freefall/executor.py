@@ -11,6 +11,7 @@ from .actions import Action, KeyParseError, parse_combo
 from .geometry import MAX_VISUAL_TOKENS, FrameGeometry, catmull_rom, densify
 from .screen import Frame, ScreenCapturer
 from .speed import SpeedProfile
+from .uia import Inspector, format_elements, make_inspector
 from .winput import InputDriver
 
 
@@ -34,6 +35,7 @@ class Executor:
         on_point: Callable[[int, int, str], None] | None = None,
         own_windows: Callable[[], list[int]] | None = None,
         foreground: Callable[[], winutil.ForegroundInfo] = winutil.foreground,
+        inspector: Optional[Inspector] = None,
     ):
         self.driver = driver
         self.capturer = capturer
@@ -47,6 +49,9 @@ class Executor:
         self.precise = False
         # Checked between strokes / chunks; True means stop as soon as possible.
         self.should_abort: Callable[[], bool] = lambda: False
+        self._inspector = inspector
+        self.ui_enabled = True
+        self.last_ui_s = 0.0
 
     # -- screenshots ---------------------------------------------------------
 
@@ -58,6 +63,37 @@ class Executor:
             frame = self.capturer.frame(self.speed.max_visual_tokens, self.speed.jpeg_quality)
         self.geometry = frame.geometry
         return frame
+
+    # -- UI Automation ---------------------------------------------------------
+
+    @property
+    def inspector(self) -> Inspector:
+        if self._inspector is None:
+            self._inspector = make_inspector()
+        return self._inspector
+
+    @property
+    def ui_available(self) -> bool:
+        return self.ui_enabled and self.inspector.available
+
+    def ui_snapshot(self, query: str = "", limit: int = 120) -> str:
+        """List the active window's elements in screenshot coordinates ("" if unavailable)."""
+        if not self.ui_available:
+            return ""
+        fg = self.foreground()
+        if not fg.hwnd:
+            return ""
+        if fg.process and fg.process in self.blocked:
+            return f"(UI elements of {fg.process} are hidden: the user blocked this app.)"
+        geo = self._geo()
+        m = geo.monitor
+        t0 = time.perf_counter()
+        elements = self.inspector.snapshot(fg.hwnd, query=query, bounds=(m.left, m.top, m.right, m.bottom))
+        self.last_ui_s = time.perf_counter() - t0
+        if not elements:
+            return f"(No {'matching ' if query else ''}UI elements found in {fg.describe()}.)"
+        return format_elements(elements, geo.to_model, limit=limit,
+                               header=f"UI elements in {fg.describe()} (use ids with element_action):")
 
     def _geo(self) -> FrameGeometry:
         if self.geometry is None:
@@ -109,6 +145,10 @@ class Executor:
         if k == "wait":
             time.sleep(min(max(a.duration, 0.0), 30.0))
             return ActionResult(True)
+        if k == "ui_list":
+            if not self.ui_available:
+                return ActionResult(False, "UI Automation is not available here; use the screenshot and zoom.")
+            return ActionResult(True, self.ui_snapshot(query=a.text or "", limit=200))
 
         self.check_target()
 
@@ -190,6 +230,9 @@ class Executor:
         if k == "path":
             return self._draw(a)
 
+        if k == "element":
+            return self._element(a)
+
         if k == "paste":
             return self._paste(a.text or "")
 
@@ -260,3 +303,32 @@ class Executor:
             except Exception:
                 pass
         return ActionResult(True, f"Pasted {len(text)} characters.")
+
+    # -- elements --------------------------------------------------------------
+
+    def _element(self, a: Action) -> ActionResult:
+        if not self.ui_available:
+            return ActionResult(False, "UI Automation is not available here; use pixel coordinates.")
+        insp = self.inspector
+        assert a.element_id is not None
+        try:
+            if a.element_action in ("click", "double_click", "right_click"):
+                l, t, r, b = insp.current_rect(a.element_id)
+                if r - l < 1 or b - t < 1:
+                    return ActionResult(False, f"Element #{a.element_id} is not visible.")
+                px, py = (l + r) // 2, (t + b) // 2
+                self.on_point(px, py, "click")
+                button = "right" if a.element_action == "right_click" else "left"
+                count = 2 if a.element_action == "double_click" else 1
+                with winutil.pass_clicks_through(self.own_windows(), px, py):
+                    self.driver.move(px, py)
+                    time.sleep(0.015)
+                    self.driver.click(button, count)
+                el = insp.get(a.element_id)
+                return ActionResult(True, f'Clicked #{a.element_id} {el.role} "{el.name[:40]}".')
+            el = insp.get(a.element_id)
+            cx, cy = el.center
+            self.on_point(cx, cy, "click")
+            return ActionResult(True, insp.act(a.element_id, a.element_action, a.text))
+        except (KeyError, RuntimeError) as e:
+            return ActionResult(False, str(e).strip("'\""))

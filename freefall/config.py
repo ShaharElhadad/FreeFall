@@ -43,6 +43,8 @@ class Settings:
     # Screen
     monitor: int = 1  # mss index: 1 = primary monitor
     attach_screenshot_after_actions: bool = True
+    ui_automation: bool = True  # read the accessibility tree (buttons, fields, values)
+    pipeline_actions: bool = True  # run each action as soon as the model emits it
 
     # Voice
     voice_enabled: bool = True
