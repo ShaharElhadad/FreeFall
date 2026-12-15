@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from typing import Any, Optional
 
 from ..actions import Action, KeyParseError, parse_combo
 from ..screen import Frame
 from ..speed import SpeedProfile
 from .base import (
+    ACTION_TOOLS,
     CONFIRM_TOOL_DESCRIPTION,
     CONFIRM_TOOL_NAME,
     CONFIRM_TOOL_SCHEMA,
@@ -18,6 +20,7 @@ from .base import (
     StepResult,
     StreamCallbacks,
     ToolCall,
+    custom_tool_to_action,
 )
 
 SCROLL_PIXELS_PER_CLICK = 100
@@ -89,6 +92,9 @@ class OpenAIBackend(Backend):
         self.model = model
         self.system = system
         self.tools: list[dict] = [{"type": "computer"}]
+        for name, (desc, schema) in ACTION_TOOLS.items():
+            self.tools.append({"type": "function", "name": name, "description": desc,
+                               "parameters": schema, "strict": False})
         if confirm_tool:
             self.tools.append({
                 "type": "function",
@@ -202,10 +208,14 @@ class OpenAIBackend(Backend):
             }
         response = None
         failure: Optional[str] = None
+        t0 = time.perf_counter()
+        first: Optional[float] = None
         stream = self.client.responses.create(**kw)
         self._stream = stream
         try:
             for event in stream:
+                if first is None:
+                    first = time.perf_counter() - t0
                 if cancel.is_set():
                     break
                 et = _get(event, "type")
@@ -235,7 +245,14 @@ class OpenAIBackend(Backend):
             return StepResult([], "", error=failure)
         self.prev_id = _get(response, "id")
         self.pending = []
-        return self._parse(response)
+        result = self._parse(response)
+        result.first_event_s = first
+        result.model_s = time.perf_counter() - t0
+        usage = _get(response, "usage")
+        if usage is not None:
+            result.input_tokens = _get(usage, "input_tokens")
+            result.output_tokens = _get(usage, "output_tokens")
+        return result
 
     def _parse(self, response) -> StepResult:
         calls: list[ToolCall] = []
@@ -259,6 +276,13 @@ class OpenAIBackend(Backend):
             elif it == "function_call":
                 call_id = _get(item, "call_id")
                 self._kinds[call_id] = "function"
+                if _get(item, "name") in ACTION_TOOLS:
+                    try:
+                        args = json.loads(_get(item, "arguments") or "{}")
+                        calls.append(ToolCall(call_id, "action", [custom_tool_to_action(_get(item, "name"), args)]))
+                    except (ValueError, TypeError, AttributeError) as e:
+                        calls.append(ToolCall(call_id, "action", error=str(e)))
+                    continue
                 if _get(item, "name") != CONFIRM_TOOL_NAME:
                     calls.append(ToolCall(call_id, "unknown", error=f"Unknown tool {_get(item, 'name')}"))
                     continue

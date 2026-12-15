@@ -109,7 +109,8 @@ class Action:
 
     kind: str
     # kinds: click, double_click, triple_click, mouse_down, mouse_up, move, drag,
-    #        scroll, key, hold_key, type, wait, screenshot, zoom, cursor_position
+    #        scroll, key, hold_key, type, wait, screenshot, zoom, cursor_position,
+    #        path (draw_path tool), paste (paste_text tool)
     x: Optional[float] = None
     y: Optional[float] = None
     button: str = "left"  # left | right | middle | back | forward
@@ -122,6 +123,9 @@ class Action:
     scroll_y: int = 0  # wheel clicks, + = down
     duration: float = 0.0  # wait / hold_key seconds
     region: Optional[tuple[float, float, float, float]] = None  # zoom
+    strokes: list[list[tuple[float, float]]] = field(default_factory=list)  # path
+    closed: list[bool] = field(default_factory=list)  # path, per stroke
+    smooth: bool = False  # path
 
     @property
     def has_point(self) -> bool:
@@ -153,6 +157,12 @@ class Action:
             return f"Scroll {' '.join(parts) or '0'}{at}"
         if k == "drag":
             return f"Drag {len(self.path)} points"
+        if k == "path":
+            n = sum(len(st) for st in self.strokes)
+            return f"Draw {len(self.strokes)} stroke{'s' if len(self.strokes) != 1 else ''} ({n} points)"
+        if k == "paste":
+            t = self.text or ""
+            return f"Paste {len(t)} characters"
         if k == "move":
             return f"Move pointer{at}"
         if k == "wait":

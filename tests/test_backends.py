@@ -94,7 +94,9 @@ def test_anthropic_request_shape_and_results():
     req = fake.requests[0]
     assert req["model"] == "claude-opus-5-5"
     assert req["tools"][0] == {"type": "computer_toolset_20260801"}
-    assert req["tools"][1]["name"] == "confirm_action"
+    names = [t.get("name") for t in req["tools"][1:]]
+    assert names == ["draw_path", "paste_text", "confirm_action"]
+    assert all(t.get("eager_input_streaming") for t in req["tools"][1:])
     assert req["thinking"] == {"type": "adaptive", "display": "updates"}
     assert req["output_config"] == {"effort": "low"}
     assert req["speed"] == "fast"

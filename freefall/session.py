@@ -112,6 +112,12 @@ class Session:
         self._redirects: list[str] = []
         self._last_activity = 0.0
         self.state = State.IDLE
+        self._precise_left = 0
+        # Per-step timings of the current/last task (for the benchmark and the log).
+        self.stats: list[dict] = []
+        self.task_started = 0.0
+        self.task_ended = 0.0
+        self.executor.should_abort = lambda: self._stop.is_set() or bool(self._redirects)
 
     # ------------------------------------------------------------------ API
 
@@ -204,6 +210,11 @@ class Session:
         self._cancel.clear()
         self._resume.set()
         self._redirects.clear()
+        self.stats = []
+        self.task_started = time.perf_counter()
+        self.task_ended = 0.0
+        self._precise_left = 0
+        self.executor.precise = False
         if self.backend is None:
             self.backend = self._backend_factory()
         elif time.time() - self._last_activity > IDLE_RESET_SECONDS:
@@ -241,6 +252,7 @@ class Session:
             except Exception:
                 pass
             self._last_activity = time.time()
+            self.task_ended = time.perf_counter()
 
     def _context_note(self, frame) -> str:
         fg = self.foreground()
@@ -290,6 +302,10 @@ class Session:
                 self._set_state(State.DONE)
                 return
             if not result.calls:
+                self.stats.append({"step": steps + 1, "model_s": result.model_s,
+                                   "first_event_s": result.first_event_s, "exec_s": 0.0, "calls": 0,
+                                   "actions": 0, "input_tokens": result.input_tokens,
+                                   "output_tokens": result.output_tokens, "final": True})
                 self.events.reply(result.text)
                 self.log.write("reply", text=result.text)
                 self._set_state(State.DONE)
@@ -301,7 +317,22 @@ class Session:
                 self.events.error(f"Stopped after {self.max_steps} steps.")
                 break
 
+            t_exec = time.perf_counter()
+            precise_step = self.executor.precise  # resolution the model saw this step
             results = self._execute(result.calls, speed)
+            stat = {
+                "step": steps,
+                "model_s": result.model_s,
+                "first_event_s": result.first_event_s,
+                "exec_s": round(time.perf_counter() - t_exec, 3),
+                "calls": len(result.calls),
+                "actions": sum(len(c.actions) for c in result.calls),
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "precise": precise_step,
+            }
+            self.stats.append(stat)
+            self.log.write("timing", **stat)
             backend.add_results(results, self._take_redirects())
 
         # Stopped (or step cap): answer any calls the model is waiting on so
@@ -369,7 +400,7 @@ class Session:
                 results.append(CallResult(call.id, True, text))
                 continue
 
-            if call.kind != "computer":
+            if call.kind not in ("computer", "action"):
                 results.append(CallResult(call.id, False, "Unknown tool."))
                 failed = True
                 continue
@@ -414,22 +445,33 @@ class Session:
                     break
             results.append(res)
 
+        # Precise mode: full-resolution screenshots for a few steps after
+        # drawing or zooming, so fine coordinates map 1:1 to the screen.
+        detail_work = any(a.kind in ("path", "zoom") for c in calls for a in c.actions)
+        self._precise_left = 3 if detail_work else max(self._precise_left - 1, 0)
+        self.executor.precise = self._precise_left > 0
+
         computer_results = [r for r, c in zip(results, calls) if c.kind == "computer"]
-        self._attach_screens(computer_results, acted, speed)
+        screen_results = [r for r, c in zip(results, calls) if c.kind in ("computer", "action")]
+        self._attach_screens(computer_results, screen_results, acted, speed)
         return results
 
-    def _attach_screens(self, computer_results: list[CallResult], acted: bool, speed: SpeedProfile) -> None:
-        if not computer_results or self._stop.is_set():
-            if getattr(self.backend, "needs_frame_per_computer_call", False):
+    def _attach_screens(self, computer_results: list[CallResult], screen_results: list[CallResult],
+                        acted: bool, speed: SpeedProfile) -> None:
+        needs_all = getattr(self.backend, "needs_frame_per_computer_call", False)
+        if not screen_results or self._stop.is_set():
+            if needs_all:
                 for r in computer_results:
                     if r.frame is None:
                         r.frame = self.executor.screenshot()
             return
-        needs_all = getattr(self.backend, "needs_frame_per_computer_call", False)
         allowed = self.attach_screenshots and getattr(self.backend, "allows_images_in_action_results", True)
+        targets = computer_results if needs_all else screen_results
+        if not targets:  # OpenAI with only custom-tool calls: function outputs carry no image
+            return
         # Attach to the last call that actually ran; "Not executed" texts stay verbatim.
-        ran = [r for r in computer_results if not (r.text or "").startswith("Not executed")]
-        last = ran[-1] if ran else computer_results[-1]
+        ran = [r for r in targets if not (r.text or "").startswith("Not executed")]
+        last = ran[-1] if ran else targets[-1]
         if not (needs_all or (allowed and acted and last.frame is None)):
             return
         if acted:

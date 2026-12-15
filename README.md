@@ -24,6 +24,9 @@ Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחש
 | מהירות | Default / Fast / Fastest. משנים את עומק החשיבה, את מצב המהירות של הספק, את רזולוציית צילום המסך ואת זמני ההמתנה |
 | פרטיות | צילומי מסך ואודיו לא נשמרים לדיסק. רק יומן טקסט של הפעולות (אפשר לכבות) |
 | אפליקציות חסומות | רשימת אפליקציות שהסוכן לא יפעיל לעולם (מנהלי סיסמאות כברירת מחדל) |
+| ציור מדויק | הכלי `draw_path`: קריאה אחת מציירת קווים רציפים, עקומות וצורות סגורות. אחרי ציור או זום, צילומי המסך עוברים לרזולוציה מלאה (פיקסל אחד לאחד במסכי 1080p ו-1440p) |
+| הדבקה במקום הקלדה | הכלי `paste_text` מדביק טקסט ארוך או תוכן מובנה (טבלאות, קוד, צורות של Excalidraw) בפעולה אחת, ומחזיר את מה שהיה קודם ב-clipboard |
+| מדידת ביצועים | `python -m freefall --benchmark`: משימות קבועות (העתקת ציור, הקלדה, לחיצות) עם מדידת זמן ודיוק |
 | שני ספקי AI | Claude (`claude-opus-5-5`, ה-computer toolset) או OpenAI (הכלי `computer` ב-Responses API) |
 
 ### התקנה
@@ -48,6 +51,16 @@ Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחש
 - לדבר או להקליד, למשל: "תפתח את Excel ותסכם את העמודה B", או "תשלח לדנה מייל שאני מאחר ב-10 דקות".
 - `Esc`: עצירה. תזוזה של העכבר: השהיה.
 - ⋯ ← New conversation: התחלת שיחה חדשה. ⋯ ← Settings: הגדרות.
+
+### מדידת מהירות ודיוק
+
+```powershell
+python -m freefall --benchmark                       # כל המשימות, לפי ההגדרות שלך
+python -m freefall --benchmark --speed fastest --runs 3
+python -m freefall --benchmark --tasks draw --provider openai --model <model>
+```
+
+נפתח חלון עם שלוש משימות: להעתיק ציור (שורטט במיוחד לבדיקה) לריבוע ריק, להקליד פסקה בעברית ובאנגלית, וללחוץ על שמונה עיגולים לפי הסדר. לכל משימה נמדדים זמן כולל, מספר צעדים, זמן מודל, זמן עד התגובה הראשונה, זמן ביצוע, טוקנים וציון דיוק. הדוח נשמר ב-`%APPDATA%\Freefall\benchmarks`. אם תשלח לי את הקובץ, אוכל לראות איפה הזמן הולך.
 
 ### מגבלות ידועות
 
@@ -74,6 +87,9 @@ It is an original, clean-room build modelled on the publicly described behaviour
 - **Speeds.** Default / Fast / Fastest change the thinking effort, the provider's fast mode, the screenshot budget and the settle delays. After every batch a fresh screenshot is attached to the last result, which saves one round trip per step.
 - **Privacy.** Screenshots and audio never touch the disk. There is an optional text-only action log (`%APPDATA%\Freefall\logs`).
 - **Blocked apps.** The agent refuses to operate apps on this list (password managers by default).
+- **Precise drawing.** The `draw_path` tool draws whole strokes, curves (`smooth`) and closed shapes in one call, and always releases the button, even when stopped mid-drawing. After drawing or zooming, screenshots switch to full resolution (1:1 pixels on 1080p and 1440p screens) for the next few steps.
+- **Paste instead of type.** The `paste_text` tool pastes long or exact content (paragraphs, code, tab-separated tables, Excalidraw shape JSON) in one action. Your previous clipboard text is restored, and the paste is kept out of Windows clipboard history.
+- **Benchmark.** `--benchmark` measures speed and accuracy on fixed offline tasks (see below).
 - **Two providers.** Claude via the Messages API `computer_toolset_20260801` (adaptive thinking with progress updates, server-side refusal fallback, fast mode), or OpenAI via the Responses API `computer` tool.
 
 ### Install & run
@@ -86,6 +102,23 @@ python -m freefall                # or run Freefall.exe from the CI artifact
 python -m freefall --selftest     # capture + input check, no AI calls
 ```
 
+### Benchmark
+
+```powershell
+python -m freefall --benchmark                          # all tasks, your settings
+python -m freefall --benchmark --speed fastest --runs 3
+python -m freefall --benchmark --tasks draw --provider openai --model <model>
+python -m freefall --benchmark --scripted               # no model, checks the harness
+```
+
+A benchmark window runs three tasks:
+
+- **draw:** copy an original test emblem into an empty square. Scored as F1 of the drawn ink against the outline, within a 2.5% tolerance.
+- **type:** enter a mixed Hebrew and English paragraph exactly.
+- **click:** click eight numbered targets in order.
+
+Per task it reports wall time, steps, model time, mean time to first token, execution time, tokens and the accuracy score. The JSON report goes to `%APPDATA%\Freefall\benchmarks`.
+
 ### Architecture
 
 ```
@@ -95,7 +128,8 @@ freefall/
   agent/base.py        provider-neutral interface + system prompt
   agent/anthropic_backend.py   Claude computer toolset
   agent/openai_backend.py      OpenAI Responses `computer` tool
-  executor.py          runs actions; blocked apps; click pass-through
+  executor.py          runs actions; drawing, paste, precise mode; blocked apps
+  bench.py             offline speed/accuracy benchmark
   actions.py           provider-neutral actions + key-name parsing
   winput.py            SendInput driver (Unicode typing, tagged events)
   winhooks.py          global hotkey + low-level hooks (Esc stop, takeover pause)
@@ -114,7 +148,7 @@ pytest -q tests/windows               # real SendInput/capture tests (Windows)
 pyinstaller packaging/freefall.spec   # builds dist/Freefall/Freefall.exe
 ```
 
-The GitHub Actions workflow runs everything above on `windows-latest`, including an end-to-end typing test into Notepad, and uploads `Freefall.exe` as an artifact.
+The GitHub Actions workflow runs everything above on `windows-latest`, and uploads `Freefall.exe` as an artifact. It includes an end-to-end typing test into Notepad and a scripted benchmark that draws, pastes and clicks into the benchmark window with real input.
 
 ### Known limitations
 

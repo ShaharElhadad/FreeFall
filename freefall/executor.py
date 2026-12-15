@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 from . import winutil
 from .actions import Action, KeyParseError, parse_combo
-from .geometry import FrameGeometry
+from .geometry import MAX_VISUAL_TOKENS, FrameGeometry, catmull_rom, densify
 from .screen import Frame, ScreenCapturer
 from .speed import SpeedProfile
 from .winput import InputDriver
@@ -43,12 +43,19 @@ class Executor:
         self.foreground = foreground
         self.geometry: Optional[FrameGeometry] = None
         self.speed: Optional[SpeedProfile] = None
+        # Full-resolution screenshots while drawing or reading fine detail.
+        self.precise = False
+        # Checked between strokes / chunks; True means stop as soon as possible.
+        self.should_abort: Callable[[], bool] = lambda: False
 
     # -- screenshots ---------------------------------------------------------
 
     def screenshot(self) -> Frame:
         assert self.speed is not None
-        frame = self.capturer.frame(self.speed.max_visual_tokens, self.speed.jpeg_quality)
+        if self.precise:
+            frame = self.capturer.frame(MAX_VISUAL_TOKENS, max(self.speed.jpeg_quality, 90))
+        else:
+            frame = self.capturer.frame(self.speed.max_visual_tokens, self.speed.jpeg_quality)
         self.geometry = frame.geometry
         return frame
 
@@ -180,4 +187,76 @@ class Executor:
             d.type_text(a.text or "", self.speed.type_chunk_delay)
             return ActionResult(True)
 
+        if k == "path":
+            return self._draw(a)
+
+        if k == "paste":
+            return self._paste(a.text or "")
+
         return ActionResult(False, f"Unsupported action: {k}")
+
+    # -- drawing ---------------------------------------------------------------
+
+    def _draw(self, a: Action) -> ActionResult:
+        d = self.driver
+        geo = self._geo()
+        screen_strokes: list[list[tuple[int, int]]] = []
+        for i, pts in enumerate(a.strokes):
+            closed = a.closed[i] if i < len(a.closed) else False
+            if a.smooth:
+                pts = catmull_rom(pts, closed=closed, spacing=3.0)
+            elif closed:
+                pts = list(pts) + [pts[0]]
+            screen = [geo.to_screen(x, y) for x, y in pts]
+            screen_strokes.append(densify(screen, max_step=4.0))
+        if not screen_strokes:
+            return ActionResult(False, "Nothing to draw.")
+        self.on_point(*screen_strokes[0][0], "draw")
+        drawn = 0
+        with winutil.pass_clicks_through(self.own_windows(), *screen_strokes[0][0]):
+            for m in a.modifiers:
+                d.key(m, True)
+            try:
+                for stroke in screen_strokes:
+                    if self.should_abort():
+                        break
+                    d.move(*stroke[0])
+                    time.sleep(0.012)
+                    d.button("left", True)
+                    try:
+                        time.sleep(0.012)
+                        for j, p in enumerate(stroke[1:], 1):
+                            d.move(*p)
+                            if j % 3 == 0:
+                                time.sleep(0.002)  # let the app sample the movement
+                        time.sleep(0.012)
+                    finally:
+                        d.button("left", False)  # never leave the button held
+                    drawn += 1
+            finally:
+                for m in reversed(a.modifiers):
+                    d.key(m, False)
+        if drawn < len(screen_strokes):
+            return ActionResult(False, f"Stopped after {drawn} of {len(screen_strokes)} strokes.")
+        return ActionResult(True, f"Drew {drawn} stroke{'s' if drawn != 1 else ''}.")
+
+    # -- clipboard -------------------------------------------------------------
+
+    def _paste(self, text: str) -> ActionResult:
+        d = self.driver
+        try:
+            previous = d.clipboard_get()
+        except Exception:
+            previous = None
+        try:
+            d.clipboard_set(text)
+        except Exception as e:
+            return ActionResult(False, f"Could not use the clipboard ({e}); type the text instead.")
+        d.press_combo(["ctrl"], "v")
+        time.sleep(0.3)  # the target app reads the clipboard asynchronously
+        if previous is not None:
+            try:
+                d.clipboard_set(previous)
+            except Exception:
+                pass
+        return ActionResult(True, f"Pasted {len(text)} characters.")

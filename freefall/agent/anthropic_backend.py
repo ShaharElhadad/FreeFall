@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any, Optional
 
 from ..actions import Action, KeyParseError, parse_combo
 from ..screen import Frame
 from ..speed import SpeedProfile
 from .base import (
+    ACTION_TOOLS,
     CONFIRM_TOOL_DESCRIPTION,
     CONFIRM_TOOL_NAME,
     CONFIRM_TOOL_SCHEMA,
@@ -17,6 +19,7 @@ from .base import (
     StepResult,
     StreamCallbacks,
     ToolCall,
+    custom_tool_to_action,
 )
 
 BETA_THINKING_UPDATES = "thinking-display-updates-2026-08-18"
@@ -119,6 +122,13 @@ class AnthropicBackend(Backend):
         self.model = model
         self.system = system
         self.tools: list[dict] = [{"type": "computer_toolset_20260801"}]
+        for name, (desc, schema) in ACTION_TOOLS.items():
+            self.tools.append({
+                "name": name,
+                "description": desc,
+                "input_schema": schema,
+                "eager_input_streaming": True,
+            })
         if confirm_tool:
             self.tools.append({
                 "name": CONFIRM_TOOL_NAME,
@@ -283,10 +293,14 @@ class AnthropicBackend(Backend):
 
     def _step_once(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
         cancelled = False
+        t0 = time.perf_counter()
+        first: Optional[float] = None
         with self.client.beta.messages.stream(**self._request(speed)) as stream:
             self._stream = stream
             try:
                 for event in stream:
+                    if first is None:
+                        first = time.perf_counter() - t0
                     if cancel.is_set():
                         cancelled = True
                         break
@@ -301,7 +315,15 @@ class AnthropicBackend(Backend):
             finally:
                 self._stream = None
         self.last_usage = getattr(msg, "usage", None)
-        return self._parse(msg)
+        result = self._parse(msg)
+        result.first_event_s = first
+        result.model_s = time.perf_counter() - t0
+        u = self.last_usage
+        if u is not None:
+            result.input_tokens = (getattr(u, "input_tokens", 0) or 0) + (
+                getattr(u, "cache_read_input_tokens", 0) or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+            result.output_tokens = getattr(u, "output_tokens", None)
+        return result
 
     def _parse(self, msg) -> StepResult:
         # Pass the content back unchanged (thinking blocks included).
@@ -328,6 +350,11 @@ class AnthropicBackend(Backend):
                         calls.append(ToolCall(block.id, "computer", [member_to_action(block.name, inp)]))
                     except (ValueError, TypeError) as e:
                         calls.append(ToolCall(block.id, "computer", error=str(e)))
+                elif block.name in ACTION_TOOLS:
+                    try:
+                        calls.append(ToolCall(block.id, "action", [custom_tool_to_action(block.name, inp)]))
+                    except (ValueError, TypeError, AttributeError) as e:
+                        calls.append(ToolCall(block.id, "action", error=str(e)))
                 elif block.name == CONFIRM_TOOL_NAME:
                     summary = inp.get("summary")
                     if not isinstance(summary, str) or not summary.strip():

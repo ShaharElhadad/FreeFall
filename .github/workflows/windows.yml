@@ -31,6 +31,9 @@ jobs:
       - name: Self-test (real screen capture and SendInput)
         run: python -m freefall --selftest
 
+      - name: Scripted benchmark (real input into the benchmark window)
+        run: python -m freefall --benchmark --scripted --timeout 60
+
       - name: Build Freefall.exe
         run: pyinstaller packaging/freefall.spec --noconfirm
 

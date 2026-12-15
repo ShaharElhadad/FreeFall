@@ -38,6 +38,119 @@ CONFIRM_TOOL_SCHEMA = {
     "additionalProperties": False,
 }
 
+DRAW_TOOL_NAME = "draw_path"
+DRAW_TOOL_DESCRIPTION = (
+    "Draw one or more continuous strokes with the mouse: for each stroke the left "
+    "button is pressed at the first point, held while the pointer moves through every "
+    "point in order, and released at the last point. Use it for drawing, sketching, "
+    "tracing shapes, signatures, lasso selections and any drag that follows a path. "
+    "Much faster and more precise than separate mouse actions. Coordinates are pixels "
+    "in the latest full screenshot (also after zoom). Give enough points to follow "
+    "curves (roughly one every 10-20 pixels), or fewer points with smooth=true to draw "
+    "a smooth curve through them. closed=true returns to the first point. Several "
+    "strokes per call are drawn one after another, releasing the button between them."
+)
+DRAW_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "strokes": {
+            "type": "array",
+            "description": "Strokes to draw, in order.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "points": {
+                        "type": "array",
+                        "description": "[[x, y], ...] in screenshot pixels; at least 2 points.",
+                        "items": {"type": "array", "items": {"type": "number"}},
+                    },
+                    "closed": {"type": "boolean", "description": "Close the shape back to the first point."},
+                },
+                "required": ["points"],
+                "additionalProperties": False,
+            },
+        },
+        "smooth": {"type": "boolean", "description": "Draw smooth curves through the points instead of straight segments."},
+        "hold": {"type": "string", "description": "Optional modifier keys to hold while drawing, e.g. \"shift\"."},
+    },
+    "required": ["strokes"],
+    "additionalProperties": False,
+}
+
+PASTE_TOOL_NAME = "paste_text"
+PASTE_TOOL_DESCRIPTION = (
+    "Put text on the clipboard and paste it (ctrl+v) into the focused field in one "
+    "step, then restore the user's previous clipboard. Prefer this over typing for "
+    "anything longer than a short phrase, and for content that must arrive exactly: "
+    "code, tables (tab-separated text pastes into spreadsheet cells), formulas, URLs. "
+    "Some apps accept structured pastes; for example Excalidraw creates shapes from a "
+    "JSON document {\"type\": \"excalidraw/clipboard\", \"elements\": [...]}. If a "
+    "structured paste does not work, fall back to typing or drawing."
+)
+PASTE_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {"text": {"type": "string", "description": "Exactly the text to paste."}},
+    "required": ["text"],
+    "additionalProperties": False,
+}
+
+# Custom tools that perform screen actions: (description, schema)
+ACTION_TOOLS = {
+    DRAW_TOOL_NAME: (DRAW_TOOL_DESCRIPTION, DRAW_TOOL_SCHEMA),
+    PASTE_TOOL_NAME: (PASTE_TOOL_DESCRIPTION, PASTE_TOOL_SCHEMA),
+}
+
+MAX_PATH_POINTS = 5000
+MAX_STROKES = 200
+
+
+def _finite(v) -> float:
+    f = float(v)
+    if f != f or f in (float("inf"), float("-inf")):
+        raise ValueError("coordinates must be finite numbers")
+    return f
+
+
+def custom_tool_to_action(name: str, inp: dict) -> Action:
+    """Validate a draw_path / paste_text call and turn it into an Action."""
+    if name == PASTE_TOOL_NAME:
+        text = inp.get("text")
+        if not isinstance(text, str) or text == "":
+            raise ValueError("text must be a non-empty string")
+        return Action("paste", text=text)
+    if name == DRAW_TOOL_NAME:
+        strokes_in = inp.get("strokes")
+        if not isinstance(strokes_in, list) or not strokes_in:
+            raise ValueError("strokes must be a non-empty list")
+        if len(strokes_in) > MAX_STROKES:
+            raise ValueError(f"at most {MAX_STROKES} strokes per call")
+        strokes, closed, total = [], [], 0
+        for i, st in enumerate(strokes_in):
+            pts = st.get("points") if isinstance(st, dict) else None
+            if not isinstance(pts, list) or len(pts) < 2:
+                raise ValueError(f"stroke {i} needs at least 2 points")
+            conv = []
+            for p in pts:
+                if not (isinstance(p, (list, tuple)) and len(p) == 2):
+                    raise ValueError(f"stroke {i}: each point must be [x, y]")
+                conv.append((_finite(p[0]), _finite(p[1])))
+            total += len(conv)
+            strokes.append(conv)
+            closed.append(bool(st.get("closed", False)))
+        if total > MAX_PATH_POINTS:
+            raise ValueError(f"at most {MAX_PATH_POINTS} points per call")
+        hold = inp.get("hold") or ""
+        mods: list[str] = []
+        if hold:
+            from ..actions import KeyParseError, parse_combo
+
+            try:
+                mods, key = parse_combo(hold)
+            except KeyParseError as e:
+                raise ValueError(f"hold: {e}") from None
+        return Action("path", strokes=strokes, closed=closed, smooth=bool(inp.get("smooth", False)), modifiers=mods)
+    raise ValueError(f"unknown tool {name}")
+
 
 def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
     parts = [
@@ -60,6 +173,13 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
             "still be changing; use zoom to read small text."
         )
     parts += [
+        f"- Use {PASTE_TOOL_NAME} instead of typing anything longer than a short phrase.",
+        f"- For drawing, sketching or copying a picture: zoom into the source to read its "
+        f"exact geometry, plan the strokes in screenshot coordinates, draw them with "
+        f"{DRAW_TOOL_NAME} (many strokes per call), then zoom into your result, compare "
+        "it with the source and fix differences. When the app has shape tools (rectangle, "
+        "ellipse, line, arrow), use them for clean geometric parts and draw_path for the rest. "
+        "After drawing or zooming, screenshots switch to full resolution for precision.",
         "- Keep progress notes to a few words. Do not narrate what is already visible.",
         "",
         "Windows specifics: the shortcut modifier is ctrl (never cmd). Key names: enter, "
@@ -100,6 +220,7 @@ class ToolCall:
 
     kind == "computer": `actions` holds one or more primitive actions.
     kind == "confirm": `summary` holds the text to show the user.
+    kind == "action": a custom screen tool (draw_path / paste_text); `actions` holds one Action.
     """
 
     id: str
@@ -126,6 +247,10 @@ class StepResult:
     cancelled: bool = False  # the stream was abandoned because the user interrupted
     refused: bool = False
     error: Optional[str] = None
+    first_event_s: Optional[float] = None  # time to the first streamed event
+    model_s: Optional[float] = None  # total model time for this step
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
 
 
 @dataclass

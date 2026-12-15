@@ -45,6 +45,13 @@ class InputDriver(ABC):
     @abstractmethod
     def cursor_pos(self) -> tuple[int, int]: ...
 
+    def clipboard_get(self) -> str | None:
+        """Current clipboard text, or None if it holds no text."""
+        return None
+
+    def clipboard_set(self, text: str) -> None:
+        raise NotImplementedError("clipboard not available")
+
     # -- helpers built on the primitives ------------------------------------
 
     def click(self, button: str = "left", count: int = 1) -> None:
@@ -103,6 +110,13 @@ class RecordingDriver(InputDriver):
 
     def cursor_pos(self):
         return self.pos
+
+    def clipboard_get(self):
+        return getattr(self, "clipboard", None)
+
+    def clipboard_set(self, text):
+        self.clipboard = text
+        self.events.append(("clipboard", text))
 
     def release_all(self):
         self.events.append(("release_all",))
@@ -324,3 +338,37 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
             pt = wintypes.POINT()
             user32.GetCursorPos(ctypes.byref(pt))
             return pt.x, pt.y
+
+        @staticmethod
+        def _open_clipboard():
+            import win32clipboard
+
+            for _ in range(20):  # another app may hold it briefly
+                try:
+                    win32clipboard.OpenClipboard()
+                    return win32clipboard
+                except Exception:
+                    time.sleep(0.025)
+            raise OSError("the clipboard is busy")
+
+        def clipboard_get(self) -> str | None:
+            cb = self._open_clipboard()
+            try:
+                if cb.IsClipboardFormatAvailable(cb.CF_UNICODETEXT):
+                    return cb.GetClipboardData(cb.CF_UNICODETEXT)
+                return None
+            finally:
+                cb.CloseClipboard()
+
+        def clipboard_set(self, text: str) -> None:
+            cb = self._open_clipboard()
+            try:
+                cb.EmptyClipboard()
+                cb.SetClipboardData(cb.CF_UNICODETEXT, text)
+                try:  # keep agent pastes out of clipboard history and cloud sync
+                    fmt = cb.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing")
+                    cb.SetClipboardData(fmt, b"\0")
+                except Exception:
+                    pass
+            finally:
+                cb.CloseClipboard()

@@ -105,3 +105,55 @@ class FrameGeometry:
         ax, ay = self.to_screen(min(x0, x1), min(y0, y1))
         bx, by = self.to_screen(max(x0, x1), max(y0, y1))
         return Rect(ax, ay, max(bx - ax, 1), max(by - ay, 1))
+
+
+# --------------------------------------------------------------- path helpers
+
+Point = tuple[float, float]
+
+
+def catmull_rom(points: list[Point], closed: bool = False, spacing: float = 4.0) -> list[Point]:
+    """A smooth curve through every point (centripetal-ish uniform Catmull-Rom),
+    sampled roughly every `spacing` units."""
+    if len(points) < 3:
+        return list(points)
+    pts = list(points)
+    if closed:
+        ext = [pts[-1]] + pts + [pts[0], pts[1]]
+        segments = len(pts)
+    else:
+        ext = [pts[0]] + pts + [pts[-1]]
+        segments = len(pts) - 1
+    out: list[Point] = []
+    for i in range(segments):
+        p0, p1, p2, p3 = ext[i], ext[i + 1], ext[i + 2], ext[i + 3]
+        seg_len = math.dist(p1, p2)
+        n = max(1, int(seg_len / spacing))
+        for s in range(n):
+            t = s / n
+            t2, t3 = t * t, t * t * t
+            out.append(tuple(
+                0.5 * (2 * p1[k] + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2
+                       + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3)
+                for k in (0, 1)
+            ))
+    out.append(pts[0] if closed else pts[-1])
+    return out
+
+
+def densify(points: list[tuple[int, int]], max_step: float = 5.0) -> list[tuple[int, int]]:
+    """Insert points so consecutive points are at most `max_step` apart."""
+    if not points:
+        return []
+    out = [points[0]]
+    for a, b in zip(points, points[1:]):
+        d = math.dist(a, b)
+        n = max(1, math.ceil(d / max_step))
+        for i in range(1, n + 1):
+            out.append((round(a[0] + (b[0] - a[0]) * i / n), round(a[1] + (b[1] - a[1]) * i / n)))
+    # drop exact repeats
+    dedup = [out[0]]
+    for p in out[1:]:
+        if p != dedup[-1]:
+            dedup.append(p)
+    return dedup
