@@ -683,7 +683,8 @@ class ScriptedPlayer(Backend):
         total = str(sum(q for _, q, _ in table_rows()))
         return [
             self._click("h1", hdr.viewport(), x, y),
-            ToolCall("w", "computer", [Action("wait", duration=0.4)]),
+            # longer than the Windows double-click time (500 ms), or the second click reads as a double-click
+            ToolCall("w", "computer", [Action("wait", duration=0.7)]),
             self._click("h2", hdr.viewport(), x, y),
             self._click("tot", t.total),
             ToolCall("ty", "computer", [Action("type", text=total)]),
