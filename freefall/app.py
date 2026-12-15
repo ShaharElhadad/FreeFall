@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sys
+import time
 from typing import Optional
 
-from PySide6.QtCore import QObject, QTimer
-from PySide6.QtGui import QAction, QGuiApplication
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtGui import QAction, QFont, QGuiApplication
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import winutil
 from .actionlog import ActionLog
@@ -17,16 +18,22 @@ from .executor import Executor
 from .screen import ScreenCapturer
 from .session import Session, State
 from .tts import Speaker
+from .ui import strings, theme
 from .ui.bridge import Bridge
+from .ui.describe import describe
 from .ui.glow import ScreenGlow
 from .ui.icon import app_icon
+from .ui.onboarding import Onboarding
 from .ui.overlay import Overlay
-from .ui.settings_dialog import SettingsDialog
+from .ui.settings_dialog import SettingsWindow
+from .ui.strings import tr
 from .voice import VoiceListener, make_transcriber
 from .winhooks import Hooks
 from .winput import default_driver
 
 WORKING = {State.THINKING.value, State.ACTING.value, State.CONFIRMING.value}
+BACKEND_KEYS = {"provider", "model", "api_key", "confirm_sensitive_actions"}
+VOICE_KEYS = {"transcriber", "language"}
 
 
 class Controller(QObject):
@@ -57,6 +64,7 @@ class Controller(QObject):
             log=self.log,
             pipeline=settings.pipeline_actions,
         )
+        self.session.describe = describe
         self.executor.ui_enabled = settings.ui_automation
         self.voice: Optional[VoiceListener] = None
         self.speaker = Speaker(on_busy=self._on_speaking_reply)
@@ -69,6 +77,10 @@ class Controller(QObject):
         self.hooks.takeover_enabled = settings.pause_on_user_input
         self._return_focus_to = 0
         self._own_hwnds: list[int] = []
+        self._last_request = ""
+        self._settings_win: Optional[SettingsWindow] = None
+        self._onboarding: Optional[Onboarding] = None
+        self._level_listeners: list = []
         self._connect()
         self._tray()
         self._place_windows()
@@ -98,15 +110,15 @@ class Controller(QObject):
     def _connect(self) -> None:
         b, o = self.bridge, self.overlay
         b.state_changed.connect(self._on_state)
-        b.user_said.connect(o.show_user)
-        b.note_added.connect(lambda t: o.show_detail(t.strip()[-160:]) if t.strip() else None)
+        b.user_said.connect(self._on_user_said)
+        b.note_added.connect(lambda t: o.show_detail(t.strip()[-120:]) if t.strip() else None)
         b.reply_delta_added.connect(o.append_reply)
         b.reply_ready.connect(self._on_reply)
-        b.action_started.connect(o.show_detail)
+        b.action_started.connect(o.add_step)
         b.confirm_requested.connect(self._on_confirm)
         b.error_raised.connect(lambda m: o.set_state("error", m))
         b.point.connect(self.glow.ripple)
-        b.mic_level.connect(o.orb.set_level)
+        b.mic_level.connect(self._on_level)
         b.mic_speaking.connect(self._on_mic_speaking)
         b.heard.connect(self._on_heard)
         b.voice_error.connect(lambda m: o.show_detail(m))
@@ -120,27 +132,29 @@ class Controller(QObject):
         o.speed_changed.connect(self._on_speed)
         o.approve_clicked.connect(lambda: self.session.answer_confirmation(True))
         o.deny_clicked.connect(lambda: self.session.answer_confirmation(False))
+        o.resume_clicked.connect(self.session.resume)
+        o.retry_clicked.connect(lambda: self.session.submit(self._last_request) if self._last_request else None)
         o.settings_clicked.connect(self.open_settings)
         o.new_clicked.connect(self._new_conversation)
         o.hide_clicked.connect(self.hide)
 
     def _tray(self) -> None:
         self.tray = QSystemTrayIcon(app_icon(), self)
-        self.tray.setToolTip(f"Freefall — {self.settings.hotkey_summon}")
+        self.tray.setToolTip(f"Freefall · {self.settings.hotkey_summon}")
         menu = QMenu()
-        menu.addAction(QAction("Open Freefall", menu, triggered=self.show))
-        menu.addAction(QAction("Settings…", menu, triggered=self.open_settings))
-        menu.addAction(QAction("Open log folder", menu, triggered=self._open_logs))
+        menu.setLayoutDirection(strings.direction())
+        menu.addAction(QAction(tr("tray.open"), menu, triggered=self.show))
+        menu.addAction(QAction(tr("tray.settings"), menu, triggered=self.open_settings))
+        menu.addAction(QAction(tr("tray.logs"), menu, triggered=self._open_logs))
         menu.addSeparator()
-        menu.addAction(QAction("Quit", menu, triggered=self.quit))
+        menu.addAction(QAction(tr("tray.quit"), menu, triggered=self.quit))
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda r: self.toggle() if r == QSystemTrayIcon.Trigger else None)
         self.tray.show()
 
     def _target_screen(self):
         rect = self.capturer.monitor_rect()
-        screens = QGuiApplication.screens()
-        for s in screens:  # match the captured monitor by physical size
+        for s in QGuiApplication.screens():  # match the captured monitor by physical size
             dpr = s.devicePixelRatio() or 1.0
             g = s.geometry()
             if round(g.width() * dpr) == rect.width and round(g.height() * dpr) == rect.height:
@@ -155,19 +169,39 @@ class Controller(QObject):
     def start(self) -> None:
         self.hooks.start()
         QTimer.singleShot(1500, self._report_hook_error)
-        self.show()
+        if not self.settings.onboarded:
+            self.open_onboarding()
+        else:
+            self.show()
 
     def _report_hook_error(self) -> None:
         if self.hooks.error:
             self.tray.showMessage("Freefall", self.hooks.error, QSystemTrayIcon.Warning)
 
+    # ----------------------------------------------------------- onboarding
+
+    def open_onboarding(self) -> None:
+        self._onboarding = Onboarding(self.settings, mic_level_source=self._level_listeners.append)
+        self._onboarding.finished.connect(self._onboarding_done)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self._onboarding.adjustSize()
+        self._onboarding.move(screen.center() - self._onboarding.rect().center())
+        self._onboarding.show()
+        if self.settings.voice_enabled:
+            self._set_voice(True)  # drives the mic test
+
+    def _onboarding_done(self, s: Settings) -> None:
+        self._level_listeners.clear()
+        self._apply_all(s)
+        self._onboarding = None
+        self.show()
+
     # ---------------------------------------------------------- show / hide
 
     def toggle(self) -> None:
-        if self.overlay.isVisible() and not self.session.busy:
-            if self.overlay.input.hasFocus():
-                self.hide()
-                return
+        if self.overlay.isVisible() and not self.session.busy and self.overlay.input.hasFocus():
+            self.hide()
+            return
         self.show(focus=True)
 
     def show(self, focus: bool = True) -> None:
@@ -206,6 +240,11 @@ class Controller(QObject):
         if self._return_focus_to:
             winutil.activate(self._return_focus_to)
 
+    def _on_user_said(self, text: str) -> None:
+        if not self.session.busy or self.overlay.state in ("idle", "listening", "done", "error"):
+            self._last_request = text
+            self.overlay.show_user(text)
+
     def _on_typed(self, text: str) -> None:
         self._give_focus_back()
         self.session.submit(text)
@@ -215,11 +254,13 @@ class Controller(QObject):
             return
         if self.session.busy and not self.settings.listen_while_working:
             return
+        if not self.session.busy:
+            self.overlay.show_listening(text)
         self.session.submit(text)
 
     def _on_user_input(self, kind: str) -> None:
         if self.settings.pause_on_user_input:
-            self.session.pause("You took over the " + kind + ". Say “continue” or give a new instruction.")
+            self.session.pause(tr("takeover"))
 
     def _on_speed(self, key: str) -> None:
         self.settings.speed = key
@@ -227,27 +268,29 @@ class Controller(QObject):
 
     # ---------------------------------------------------------------- voice
 
+    def _on_level(self, level: float) -> None:
+        self.overlay.set_level(level)
+        for fn in list(self._level_listeners):
+            fn(level)
+
     def _set_voice(self, on: bool) -> None:
         if on and self.voice is None:
             try:
-                tr = make_transcriber(
+                transcriber = make_transcriber(
                     self.settings.transcriber,
                     openai_key=get_api_key("openai"),
                     openai_model=self.settings.transcription_model,
                     local_model=self.settings.local_whisper_model,
                 )
-            except Exception as e:
-                tr = None
-                self.overlay.show_detail(f"Voice unavailable: {e}")
-            if tr is None:
+            except Exception:
+                transcriber = None
+            if transcriber is None:
                 self.overlay.set_mic(False)
-                self.overlay.show_detail(
-                    "Voice needs an OpenAI key or the local Whisper add-on (see README). You can type instead."
-                )
+                self.overlay.show_detail(tr("voice.unavailable"))
                 return
             b = self.bridge
             self.voice = VoiceListener(
-                tr, on_text=b.heard.emit, on_level=b.mic_level.emit,
+                transcriber, on_text=b.heard.emit, on_level=b.mic_level.emit,
                 on_speaking=b.mic_speaking.emit, on_error=b.voice_error.emit,
                 language=self.settings.language,
             )
@@ -256,21 +299,17 @@ class Controller(QObject):
             except Exception as e:
                 self.voice = None
                 self.overlay.set_mic(False)
-                self.overlay.show_detail(f"Microphone unavailable: {e}")
+                self.overlay.show_detail(tr("voice.mic_error", e=e))
                 return
             self.overlay.set_mic(True)
-            if not self.session.busy:
-                self.overlay.set_state("listening")
         elif not on and self.voice is not None:
             self.voice.stop()
             self.voice = None
             self.overlay.set_mic(False)
-            if not self.session.busy:
-                self.overlay.set_state("idle")
 
     def _on_mic_speaking(self, speaking: bool) -> None:
-        if speaking and not self.session.busy:
-            self.overlay.set_state("listening", "")
+        if speaking and not self.session.busy and self.overlay.isVisible():
+            self.overlay.show_listening("")
 
     def _on_speaking_reply(self, busy: bool) -> None:
         if self.voice is not None:
@@ -281,6 +320,10 @@ class Controller(QObject):
     def _on_state(self, state: str, detail: str) -> None:
         if state == "idle" and self.voice is not None and not detail:
             state = "listening"
+        if state in ("done",):
+            self.glow.set_state(state)
+            self.hooks.arm(False)
+            return  # the reply card is shown by _on_reply
         self.overlay.set_state(state, detail)
         self.glow.set_state(state)
         if self.overlay.isVisible():
@@ -290,50 +333,75 @@ class Controller(QObject):
             self.speaker.stop()
 
     def _on_reply(self, text: str) -> None:
-        self.overlay.show_reply(text)
+        stats = [s for s in self.session.stats if not s.get("final")]
+        steps = sum(s.get("actions") or 0 for s in stats) or None
+        seconds = None
+        if self.session.task_started:
+            end = self.session.task_ended or time.perf_counter()
+            seconds = max(end - self.session.task_started, 0.0)
+        self.overlay.set_state("done")
+        self.overlay.show_reply(text, steps, seconds)
         if self.settings.speak_replies:
             self.speaker.say(text)
 
     def _on_confirm(self, summary: str) -> None:
         self.overlay.show_confirm(summary)
-        self.tray.showMessage("Freefall needs your OK", summary, QSystemTrayIcon.Information, 4000)
+        self.tray.showMessage(tr("confirm.tray_title"), summary, QSystemTrayIcon.Information, 4000)
 
     def _new_conversation(self) -> None:
         self.session.new_conversation()
         self.overlay.show_reply("")
-        self.overlay.user_line.setText("")
         self.overlay.set_state("listening" if self.voice else "idle")
 
     # ------------------------------------------------------------- settings
 
     def open_settings(self) -> None:
+        if self._settings_win is not None and self._settings_win.isVisible():
+            self._settings_win.raise_()
+            self._settings_win.activateWindow()
+            return
         import mss
 
         with getattr(mss, "MSS", mss.mss)() as sct:
-            monitors = [f"Screen {i}: {m['width']}×{m['height']}" for i, m in enumerate(sct.monitors[1:], 1)]
-        dlg = SettingsDialog(self.settings, monitors)
-        if dlg.exec():
-            old_provider = (self.settings.provider, self.settings.anthropic_model, self.settings.openai_model)
-            s = dlg.apply()
+            monitors = [f"{i} · {m['width']}×{m['height']}" for i, m in enumerate(sct.monitors[1:], 1)]
+        self._settings_win = SettingsWindow(self.settings, monitors)
+        self._settings_win.changed.connect(self._apply_setting)
+        self._settings_win.show()
+
+    def _apply_setting(self, s: Settings, key: str) -> None:
+        self.settings = s
+        if key == "monitor":
             self.capturer.monitor_index = s.monitor
+            self._place_windows()
+        elif key == "blocked_apps":
             self.executor.blocked = {a.lower() for a in s.blocked_apps}
+        elif key == "max_steps":
             self.session.max_steps = s.max_steps
+        elif key == "pipeline_actions":
             self.session.pipeline = s.pipeline_actions
+        elif key == "ui_automation":
             self.executor.ui_enabled = s.ui_automation
+        elif key == "keep_action_log":
             self.log.enabled = s.keep_action_log
+        elif key == "pause_on_user_input":
             self.hooks.takeover_enabled = s.pause_on_user_input
-            self.overlay.speed.setCurrentIndex(max(self.overlay.speed.findData(s.speed), 0))
-            # Backend-affecting changes start a fresh conversation.
+        elif key == "speed":
+            self.overlay.speed.set_speed(s.speed)
+        elif key == "ui_language":
+            self.tray.showMessage("Freefall", "השפה תתעדכן אחרי הפעלה מחדש / Restart to apply the language.",
+                                  QSystemTrayIcon.Information, 4000)
+        if key in BACKEND_KEYS:
+            # backend-affecting changes start a fresh conversation
             self.session.new_conversation()
             self.session.backend = None
-            self._place_windows()
-            if (s.provider, s.anthropic_model, s.openai_model) != old_provider:
-                self.overlay.show_detail(f"Now using {'OpenAI' if s.provider == 'openai' else 'Claude'}.")
-            if self.voice is not None:  # pick up voice changes
-                self._set_voice(False)
-                self._set_voice(True)
-            if s.hotkey_summon != self.hooks.hotkey:
-                QMessageBox.information(None, "Freefall", "Restart Freefall to use the new hotkey.")
+        if key in VOICE_KEYS and self.voice is not None:
+            self._set_voice(False)
+            self._set_voice(True)
+
+    def _apply_all(self, s: Settings) -> None:
+        for key in ("monitor", "blocked_apps", "max_steps", "pipeline_actions", "ui_automation",
+                    "keep_action_log", "pause_on_user_input", "speed", "provider", "language"):
+            self._apply_setting(s, key)
 
     def _open_logs(self) -> None:
         import os
@@ -344,6 +412,18 @@ class Controller(QObject):
             os.startfile(str(path))  # type: ignore[attr-defined]
 
 
+def setup_ui(app: QApplication, settings: Settings) -> None:
+    """Language, fonts and theme: shared by the app, onboarding and tests."""
+    strings.set_language(settings.ui_language)
+    family = theme.load_fonts()
+    theme.FONT_FAMILY = family
+    f = QFont(family)
+    f.setPixelSize(14)
+    app.setFont(f)
+    app.setLayoutDirection(strings.direction())
+    theme.manager().set_setting(settings.theme)
+
+
 def run() -> int:
     winutil.set_dpi_awareness()
     app = QApplication(sys.argv)
@@ -351,6 +431,7 @@ def run() -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(app_icon())
     settings = Settings.load()
+    setup_ui(app, settings)
     ctl = Controller(app, settings)
     ctl.start()
     return app.exec()

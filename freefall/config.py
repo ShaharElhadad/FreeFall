@@ -34,6 +34,11 @@ DEFAULT_BLOCKED_APPS = [
 
 @dataclass
 class Settings:
+    # Interface
+    theme: str = "light"  # "light" | "dark" | "system"
+    ui_language: str = "he"  # "he" (RTL) | "en"
+    onboarded: bool = False
+
     # AI backend
     provider: str = "anthropic"  # "anthropic" | "openai"
     anthropic_model: str = "claude-opus-5-5"

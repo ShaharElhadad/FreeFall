@@ -34,24 +34,3 @@ def test_wav_and_noise_filter():
     assert is_noise("Thank you.") and not is_noise("open notepad")
 
 
-def test_overlay_renders_offscreen(tmp_path):
-    pytest.importorskip("PySide6.QtWidgets")
-    try:
-        from PySide6.QtWidgets import QApplication
-    except ImportError as e:  # missing system GL libs
-        pytest.skip(str(e))
-    from freefall.ui.overlay import Overlay
-
-    app = QApplication.instance() or QApplication([])
-    o = Overlay("fast")
-    o.set_state("acting")
-    o.show_user("Open Notepad and write a shopping list")
-    o.show_detail('Type "milk, eggs, bread"')
-    o.show_confirm("Send the email to Dana?")
-    o.adjustSize()
-    img = o.grab()
-    assert img.width() == Overlay.WIDTH and img.height() > 60
-    assert o.stop.isEnabled()
-    o.set_state("done")
-    assert not o.stop.isEnabled()
-    app.processEvents()

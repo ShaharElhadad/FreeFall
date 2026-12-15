@@ -1,152 +1,305 @@
-"""Settings window."""
+"""Settings window (Figma: 06 · Onboarding & Settings). Changes apply immediately."""
 
 from __future__ import annotations
 
+import os
+import sys
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
-    QFormLayout,
-    QLabel,
-    QLineEdit,
-    QPlainTextEdit,
+    QAbstractButton,
+    QFrame,
+    QHBoxLayout,
+    QScrollArea,
     QSpinBox,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ..config import Settings, get_api_key, set_api_key
-from ..speed import SPEEDS
+from .. import __version__
+from ..config import Settings, app_dir, get_api_key, set_api_key
+from .strings import direction, tr
+from .theme import css, current, font, manager
+from .widgets import (
+    Chip,
+    IconLabel,
+    Label,
+    LineField,
+    PillButton,
+    Segmented,
+    Select,
+    Surface,
+    Toggle,
+    group,
+    hotkey_view,
+    row,
+    themed,
+)
 
 
-class SettingsDialog(QDialog):
+class NavItem(QAbstractButton):
+    def __init__(self, label: str, icon: str, parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(40)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 0, 12, 0)
+        lay.setSpacing(10)
+        self.icon = IconLabel(icon, "primary", 18)
+        self.label = Label(label, 14)
+        lay.addWidget(self.icon)
+        lay.addWidget(self.label, 1)
+        self.toggled.connect(self._restyle)
+        manager().changed.connect(lambda _t: self._restyle(self.isChecked()))
+
+    def _restyle(self, on: bool):
+        self.icon.set_icon(self.icon.name, "brand" if on else "primary")
+        self.label.role = "brand" if on else "primary"
+        self.label.setFont(font(14, QFont.DemiBold if on else QFont.Normal))
+        self.label.restyle()
+        self.update()
+
+    def paintEvent(self, _):
+        if not self.isChecked():
+            return
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainter
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(current().bg_row)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
+
+
+class SettingsWindow(QWidget):
+    """Emits `changed(settings, key)` after every edit; the caller applies it."""
+
+    changed = Signal(object, str)
+
     def __init__(self, settings: Settings, monitors: list[str], parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Freefall settings")
-        self.setMinimumWidth(520)
         self.s = settings
-        tabs = QTabWidget()
+        self.setWindowTitle(tr("st.title"))
+        self.setLayoutDirection(direction())
+        self.resize(1000, 760)
+        self.setMinimumSize(860, 560)
+        themed(self, self._restyle)
 
-        # --- AI -------------------------------------------------------------
-        ai = QWidget()
-        f = QFormLayout(ai)
-        self.provider = QComboBox()
-        self.provider.addItem("Claude (Anthropic)", "anthropic")
-        self.provider.addItem("OpenAI", "openai")
-        self.provider.setCurrentIndex(max(self.provider.findData(settings.provider), 0))
-        self.anthropic_model = QLineEdit(settings.anthropic_model)
-        self.openai_model = QLineEdit(settings.openai_model)
-        self.anthropic_key = QLineEdit()
-        self.anthropic_key.setEchoMode(QLineEdit.Password)
-        self.anthropic_key.setPlaceholderText(
-            "stored" if get_api_key("anthropic") else "sk-ant-…  (or run `ant auth login`)"
-        )
-        self.openai_key = QLineEdit()
-        self.openai_key.setEchoMode(QLineEdit.Password)
-        self.openai_key.setPlaceholderText("stored" if get_api_key("openai") else "sk-…")
-        self.speed = QComboBox()
-        for k, p in SPEEDS.items():
-            self.speed.addItem(p.label, k)
-        self.speed.setCurrentIndex(max(self.speed.findData(settings.speed), 0))
-        f.addRow("Provider", self.provider)
-        f.addRow("Claude model", self.anthropic_model)
-        f.addRow("Anthropic API key", self.anthropic_key)
-        f.addRow("OpenAI model", self.openai_model)
-        f.addRow("OpenAI API key", self.openai_key)
-        f.addRow("Default speed", self.speed)
-        note = QLabel("Keys are kept in Windows Credential Manager, never in the settings file.")
-        note.setWordWrap(True)
-        f.addRow(note)
-        tabs.addTab(ai, "AI")
+        body = QHBoxLayout(self)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
 
-        # --- Voice ----------------------------------------------------------
-        vo = QWidget()
-        f = QFormLayout(vo)
-        self.voice_enabled = QCheckBox("Turn the microphone on when Freefall opens")
-        self.voice_enabled.setChecked(settings.voice_enabled)
-        self.transcriber = QComboBox()
-        for label, key in [("Automatic", "auto"), ("OpenAI", "openai"), ("Local Whisper (offline)", "local"), ("Off", "off")]:
-            self.transcriber.addItem(label, key)
-        self.transcriber.setCurrentIndex(max(self.transcriber.findData(settings.transcriber), 0))
-        self.language = QLineEdit(settings.language)
-        self.language.setPlaceholderText("auto  (e.g. he, en)")
-        self.listen_while_working = QCheckBox("Keep listening while working (speak to interrupt)")
-        self.listen_while_working.setChecked(settings.listen_while_working)
-        self.speak_replies = QCheckBox("Read replies aloud")
-        self.speak_replies.setChecked(settings.speak_replies)
-        f.addRow(self.voice_enabled)
-        f.addRow("Speech recognition", self.transcriber)
-        f.addRow("Language", self.language)
-        f.addRow(self.listen_while_working)
-        f.addRow(self.speak_replies)
-        tabs.addTab(vo, "Voice")
+        # sidebar (first = leading side: right in RTL)
+        side = Surface("group", 0)
+        side.setFixedWidth(230)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(10, 16, 10, 16)
+        sl.setSpacing(2)
+        body.addWidget(side)
 
-        # --- Control ----------------------------------------------------------
-        co = QWidget()
-        f = QFormLayout(co)
-        self.hotkey = QLineEdit(settings.hotkey_summon)
-        self.monitor = QComboBox()
-        for i, label in enumerate(monitors, start=1):
-            self.monitor.addItem(label, i)
-        self.monitor.setCurrentIndex(max(self.monitor.findData(settings.monitor), 0))
-        self.pause_on_input = QCheckBox("Pause when I use the mouse or keyboard")
-        self.pause_on_input.setChecked(settings.pause_on_user_input)
-        self.confirm = QCheckBox("Ask before sending, buying, deleting or changing settings")
-        self.confirm.setChecked(settings.confirm_sensitive_actions)
-        self.ui_automation = QCheckBox("Read buttons and fields via UI Automation (more precise)")
-        self.ui_automation.setChecked(settings.ui_automation)
-        self.pipeline = QCheckBox("Start each action while the AI is still planning the next (faster)")
-        self.pipeline.setChecked(settings.pipeline_actions)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        content = QWidget()
+        cl = QVBoxLayout(content)
+        cl.setContentsMargins(32, 20, 32, 32)
+        cl.setSpacing(24)
+        self.scroll.setWidget(content)
+        body.addWidget(self.scroll, 1)
+
+        head = QVBoxLayout()
+        head.setSpacing(4)
+        head.addWidget(Label(tr("st.general"), 26, QFont.DemiBold))
+        head.addWidget(Label(tr("st.saved_auto"), 13, role="secondary"))
+        cl.addLayout(head)
+
+        s = settings
+        self.sections: dict[str, QWidget] = {}
+
+        def section(key: str, title: str, rows: list[QWidget]):
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(8)
+            bl.addWidget(Label(title, 13, QFont.DemiBold, "secondary"))
+            bl.addWidget(group(rows))
+            cl.addWidget(box)
+            self.sections[key] = box
+
+        # appearance
+        self.theme = Segmented([("light", tr("theme.light")), ("dark", tr("theme.dark")), ("system", tr("theme.system"))], s.theme)
+        self.theme.changed.connect(lambda v: self._set("theme", v))
+        self.ui_lang = Select([("he", "עברית"), ("en", "English")], s.ui_language, 200)
+        self.ui_lang.currentIndexChanged.connect(lambda _i: self._set("ui_language", self.ui_lang.value()))
+        section("general", tr("st.look"), [row(tr("st.theme"), self.theme), row(tr("st.ui_lang"), self.ui_lang)])
+
+        # AI
+        self.provider = Select([("anthropic", "Claude (Anthropic)"), ("openai", "OpenAI")], s.provider, 240)
+        self.provider.currentIndexChanged.connect(lambda _i: self._provider_changed())
+        self.model = LineField(s.anthropic_model if s.provider == "anthropic" else s.openai_model)
+        self.model.setText(s.anthropic_model if s.provider == "anthropic" else s.openai_model)
+        self.model.setFixedWidth(240)
+        self.model.setLayoutDirection(Qt.LeftToRight)
+        self.model.editingFinished.connect(self._model_changed)
+        key_box = QWidget()
+        kl = QHBoxLayout(key_box)
+        kl.setContentsMargins(0, 0, 0, 0)
+        kl.setSpacing(8)
+        self.key = LineField("••••••••••••", password=True)
+        self.key.setFixedWidth(200)
+        self.key.setLayoutDirection(Qt.LeftToRight)
+        self.key.editingFinished.connect(self._key_changed)
+        self.key_chip = Chip(tr("ob.ai.key_saved"), "success")
+        kl.addWidget(self.key_chip)
+        kl.addWidget(self.key)
+        self.speed = Segmented([("default", tr("speed.default")), ("fast", tr("speed.fast")), ("fastest", tr("speed.fastest"))], s.speed)
+        self.speed.changed.connect(lambda v: self._set("speed", v))
+        section("ai", tr("st.ai"), [
+            row(tr("st.provider"), self.provider),
+            row(tr("st.model"), self.model),
+            row(tr("st.key"), key_box, tr("st.key_desc")),
+            row(tr("st.speed"), self.speed, tr("st.speed_desc")),
+        ])
+        self._refresh_key_chip()
+
+        # voice
+        self.recognizer = Select([("auto", tr("rec.auto")), ("openai", tr("rec.openai")), ("local", tr("rec.local")), ("off", tr("rec.off"))], s.transcriber, 220)
+        self.recognizer.currentIndexChanged.connect(lambda _i: self._set("transcriber", self.recognizer.value()))
+        self.voice_lang = Segmented([("he", "עברית"), ("en", "English"), ("", tr("lang.auto"))], s.language)
+        self.voice_lang.changed.connect(lambda v: self._set("language", v))
+        self.listen = Toggle(s.listen_while_working)
+        self.listen.toggled.connect(lambda v: self._set("listen_while_working", v))
+        self.speak = Toggle(s.speak_replies)
+        self.speak.toggled.connect(lambda v: self._set("speak_replies", v))
+        section("voice", tr("st.voice"), [
+            row(tr("st.recognizer"), self.recognizer),
+            row(tr("ob.mic.lang"), self.voice_lang),
+            row(tr("ob.mic.listen"), self.listen, tr("ob.mic.listen_desc")),
+            row(tr("st.speak"), self.speak),
+        ])
+
+        # control & safety
+        self.pause = Toggle(s.pause_on_user_input)
+        self.pause.toggled.connect(lambda v: self._set("pause_on_user_input", v))
+        self.confirm = Toggle(s.confirm_sensitive_actions)
+        self.confirm.toggled.connect(lambda v: self._set("confirm_sensitive_actions", v))
+        self.ui_auto = Toggle(s.ui_automation)
+        self.ui_auto.toggled.connect(lambda v: self._set("ui_automation", v))
+        self.pipeline = Toggle(s.pipeline_actions)
+        self.pipeline.toggled.connect(lambda v: self._set("pipeline_actions", v))
         self.max_steps = QSpinBox()
         self.max_steps.setRange(10, 2000)
-        self.max_steps.setValue(settings.max_steps)
-        self.blocked = QPlainTextEdit("\n".join(settings.blocked_apps))
-        self.blocked.setFixedHeight(90)
-        self.keep_log = QCheckBox("Keep a text log of actions (no screenshots or audio)")
-        self.keep_log.setChecked(settings.keep_action_log)
-        f.addRow("Summon hotkey", self.hotkey)
-        f.addRow("Screen", self.monitor)
-        f.addRow(self.pause_on_input)
-        f.addRow(self.confirm)
-        f.addRow(self.ui_automation)
-        f.addRow(self.pipeline)
-        f.addRow("Max steps per task", self.max_steps)
-        f.addRow("Never operate these apps", self.blocked)
-        f.addRow(self.keep_log)
-        tabs.addTab(co, "Control & privacy")
+        self.max_steps.setValue(s.max_steps)
+        self.max_steps.setFixedSize(100, 38)
+        self.max_steps.valueChanged.connect(lambda v: self._set("max_steps", v))
+        self.monitor = Select([(i, m) for i, m in enumerate(monitors, start=1)] or [(1, "1")], s.monitor, 220)
+        self.monitor.currentIndexChanged.connect(lambda _i: self._set("monitor", self.monitor.value()))
+        section("control", tr("st.control"), [
+            row(tr("ob.look.hotkey"), hotkey_view(s.hotkey_summon), tr("ob.look.hotkey_desc")),
+            row(tr("ob.safe.pause"), self.pause, tr("ob.safe.pause_desc")),
+            row(tr("ob.safe.confirm"), self.confirm, tr("ob.safe.confirm_desc")),
+            row("UI Automation", self.ui_auto),
+            row("Pipelining", self.pipeline),
+            row(tr("st.max_steps"), self.max_steps),
+            row(tr("st.screen"), self.monitor),
+        ])
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        lay.addWidget(tabs)
-        lay.addWidget(buttons)
+        # privacy
+        self.log = Toggle(s.keep_action_log)
+        self.log.toggled.connect(lambda v: self._set("keep_action_log", v))
+        logs_btn = PillButton(tr("st.logs"), False, 38)
+        logs_btn.clicked.connect(self._open_logs)
+        section("privacy", tr("st.privacy"), [row(tr("ob.safe.log"), self.log, tr("ob.safe.log_desc")), row(tr("st.logs"), logs_btn)])
 
-    def apply(self) -> Settings:
-        s = self.s
-        s.provider = self.provider.currentData()
-        s.anthropic_model = self.anthropic_model.text().strip() or s.anthropic_model
-        s.openai_model = self.openai_model.text().strip() or s.openai_model
-        s.speed = self.speed.currentData()
-        s.voice_enabled = self.voice_enabled.isChecked()
-        s.transcriber = self.transcriber.currentData()
-        s.language = self.language.text().strip()
-        s.listen_while_working = self.listen_while_working.isChecked()
-        s.speak_replies = self.speak_replies.isChecked()
-        s.hotkey_summon = self.hotkey.text().strip() or s.hotkey_summon
-        s.monitor = self.monitor.currentData() or 1
-        s.pause_on_user_input = self.pause_on_input.isChecked()
-        s.confirm_sensitive_actions = self.confirm.isChecked()
-        s.max_steps = self.max_steps.value()
-        s.ui_automation = self.ui_automation.isChecked()
-        s.pipeline_actions = self.pipeline.isChecked()
-        s.blocked_apps = [l.strip().lower() for l in self.blocked.toPlainText().splitlines() if l.strip()]
-        s.keep_action_log = self.keep_log.isChecked()
-        if self.anthropic_key.text().strip():
-            set_api_key("anthropic", self.anthropic_key.text().strip())
-        if self.openai_key.text().strip():
-            set_api_key("openai", self.openai_key.text().strip())
-        s.save()
-        return s
+        # about
+        section("about", tr("st.about"), [row("Freefall", Label(tr("st.version", v=__version__), 13, role="secondary"))])
+        cl.addStretch(1)
+
+        # navigation
+        self.nav: list[NavItem] = []
+        for key, label, icon in (("general", "st.nav.general", "sliders"), ("ai", "st.nav.ai", "spark"),
+                                 ("voice", "st.nav.voice", "mic"), ("control", "st.nav.control", "shield"),
+                                 ("privacy", "st.nav.privacy", "lock"), ("about", "st.nav.about", "info")):
+            item = NavItem(tr(label), icon)
+            item.clicked.connect(lambda _=False, k=key, it=item: self._goto(k, it))
+            sl.addWidget(item)
+            self.nav.append(item)
+        sl.addStretch(1)
+        self.nav[0].setChecked(True)
+
+    # ------------------------------------------------------------------ logic
+
+    def _restyle(self):
+        t = current()
+        self.setStyleSheet(
+            f"SettingsWindow, QScrollArea, QScrollArea > QWidget > QWidget {{ background:{css(t.bg_card) if not t.dark else '#161C28'}; }}"
+            f" QScrollArea {{ background: {'#FFFFFF' if not t.dark else '#161C28'}; }}"
+            f" QSpinBox {{ color:{css(t.text_primary)}; background:{css(t.bg_row)}; border:1px solid {css(t.hairline)};"
+            f" border-radius:10px; padding:0 8px; }}"
+            f" QScrollBar:vertical {{ background:transparent; width:10px; margin:4px 2px; }}"
+            f" QScrollBar::handle:vertical {{ background:{css(t.icon_muted)}; border-radius:3px; min-height:40px; }}"
+            f" QScrollBar::add-line, QScrollBar::sub-line {{ height:0; width:0; }}"
+            f" QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}")
+        pal = self.palette()
+        from PySide6.QtGui import QPalette
+
+        pal.setColor(QPalette.Window, QColor("#FFFFFF") if not t.dark else QColor("#161C28"))
+        self.setPalette(pal)
+
+    def _goto(self, key: str, item: NavItem):
+        for n in self.nav:
+            n.setChecked(n is item)
+        w = self.sections.get(key)
+        if w is not None:
+            self.scroll.ensureWidgetVisible(w, 0, 0)
+            self.scroll.verticalScrollBar().setValue(w.y() - 8)
+
+    def _set(self, key: str, value) -> None:
+        setattr(self.s, key, value)
+        self.s.save()
+        if key == "theme":
+            manager().set_setting(value)
+        self.changed.emit(self.s, key)
+
+    def _provider_changed(self):
+        prov = self.provider.value()
+        self.s.provider = prov
+        self.model.setText(self.s.anthropic_model if prov == "anthropic" else self.s.openai_model)
+        self._refresh_key_chip()
+        self.s.save()
+        self.changed.emit(self.s, "provider")
+
+    def _model_changed(self):
+        text = self.model.text().strip()
+        if not text:
+            return
+        if self.s.provider == "anthropic":
+            self.s.anthropic_model = text
+        else:
+            self.s.openai_model = text
+        self.s.save()
+        self.changed.emit(self.s, "model")
+
+    def _key_changed(self):
+        text = self.key.text().strip()
+        if not text:
+            return
+        try:
+            set_api_key(self.s.provider, text)
+        except Exception:
+            return
+        self.key.clear()
+        self._refresh_key_chip()
+        self.changed.emit(self.s, "api_key")
+
+    def _refresh_key_chip(self):
+        self.key_chip.setVisible(bool(get_api_key(self.s.provider)))
+
+    def _open_logs(self):
+        path = app_dir() / "logs"
+        path.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]

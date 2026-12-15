@@ -81,6 +81,8 @@ It is an original, clean-room build modelled on the publicly described behaviour
 
 ### Features
 
+- **Designed UI.** Implements the Freefall design from Figma: a floating capsule with a detached mic, a status circle whose colour is the meaning (blue AI, orange needs approval, green done, red error), state cards (live transcript with voice bars, working steps, slide-to-approve, done, error), and a blue "pointer with tag" AI cursor. Light, dark or match Windows; Hebrew right-to-left by default, English optional; Heebo font bundled (OFL).
+- **First-run onboarding and settings.** Five onboarding steps (welcome, AI and key, mic test and language, look and shortcut, safety) and a settings window whose changes apply immediately.
 - **Speak or type.** `Ctrl+Alt+Space` summons the command bar. The mic listens continuously, with automatic end-of-utterance detection (OpenAI transcription or offline faster-whisper).
 - **Real-time control.** In-memory screenshots (mss), raw `SendInput` injection, Unicode typing (any language, any keyboard layout), and per-monitor DPI-correct coordinates.
 - **Live corrections.** A new instruction cancels the in-flight model request, skips the rest of the current action batch, and goes to the model as a correction.

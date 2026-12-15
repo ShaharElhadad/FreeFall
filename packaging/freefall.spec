@@ -7,12 +7,14 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 a = Analysis(
     [os.path.join(ROOT, "packaging", "launcher.py")],
     pathex=[ROOT],
+    datas=[(os.path.join(ROOT, "freefall", "assets"), os.path.join("freefall", "assets"))],
     hiddenimports=[
         "freefall.agent.anthropic_backend",
         "freefall.agent.openai_backend",
         "keyring.backends.Windows",
         "win32com.client",
         "pythoncom",
+        "PySide6.QtSvg",
     ],
     excludes=["tkinter", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore"],
 )

@@ -100,6 +100,7 @@ class Session:
         self.attach_screenshots = attach_screenshots
         self.max_steps = max_steps
         self.pipeline = pipeline
+        self.describe: Callable = lambda action: action.describe()  # label shown to the user
         self.log = log or ActionLog(enabled=False)
         self.foreground = foreground
 
@@ -479,9 +480,9 @@ class _Batch:
             if s._stop.is_set() or s._redirects:
                 res.ok, res.text = False, (NOT_EXECUTED_STOPPED if s._stop.is_set() else NOT_EXECUTED_INTERRUPTED)
                 break
-            desc = action.describe()
+            desc = s.describe(action)
             s.events.action(desc)
-            s.log.write("action", description=desc)
+            s.log.write("action", description=action.describe())
             try:
                 r = s.executor.run(action)
             except ActionBlocked as e:
