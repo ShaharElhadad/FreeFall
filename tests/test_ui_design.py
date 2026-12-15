@@ -168,3 +168,20 @@ def test_hebrew_step_descriptions(app):
         assert describe(Action("click", 1, 2)) == "Click at (1, 2)"
     finally:
         strings.set_language("he")
+
+
+def test_toggle_knob_moves_right_when_on(app):
+    from PySide6.QtGui import QImage, QPainter
+
+    from freefall.ui.widgets import Toggle
+
+    def knob_x(on: bool) -> int:
+        t = Toggle(on)
+        t._pos = 1.0 if on else 0.0
+        img = t.grab().toImage()
+        # the white knob: rightmost/leftmost bright pixel on the middle row
+        y = img.height() // 2
+        xs = [x for x in range(img.width()) if img.pixelColor(x, y).lightness() > 245]
+        return sum(xs) // len(xs)
+
+    assert knob_x(True) > knob_x(False)

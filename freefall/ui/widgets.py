@@ -214,13 +214,9 @@ class Toggle(QAbstractButton):
         p.setPen(QPen(t.hairline, 1) if on < 0.5 else Qt.NoPen)
         p.setBrush(track)
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        rtl = self.layoutDirection() == Qt.RightToLeft
-        frac = on if rtl else on
+        # "on" puts the knob at the right end (as in the design), in both directions
         x_left, x_right = r.left() + 3, r.right() - 3 - 22
-        start, end = (x_left, x_right) if not rtl else (x_left, x_right)
-        x = start + (end - start) * frac if not rtl else x_left + (x_right - x_left) * frac
-        if rtl:
-            x = x_left + (x_right - x_left) * frac  # on -> right
+        x = x_left + (x_right - x_left) * on
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 40))
         p.drawEllipse(QRectF(x, r.top() + 4, 22, 22))
