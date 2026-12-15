@@ -95,12 +95,18 @@ def test_end_to_end_typing_into_notepad():
 
 
 def test_uia_reads_and_fills_a_qt_form():
-    """UI Automation against our own benchmark form: list elements, set a value, invoke."""
+    """UI Automation against our own benchmark form: list elements, set a value, invoke.
+
+    A UIA client must not run on the thread that owns the UI it automates (the
+    call would wait on itself), so the queries run on a worker thread while the
+    Qt thread keeps processing events. In the app, the session thread does this.
+    """
+    import threading
     import time
 
     from PySide6.QtWidgets import QApplication
 
-    from freefall import winutil
+    from freefall import uia
     from freefall.bench import BenchWindow
     from freefall.uia import make_inspector
 
@@ -108,23 +114,45 @@ def test_uia_reads_and_fills_a_qt_form():
     w = BenchWindow()
     w.show_task("form")
     w.show()
-    for _ in range(20):
-        app.processEvents()
-        time.sleep(0.05)
-    from freefall import uia
-
-    insp = make_inspector()
-    assert insp.available, uia.last_error
-    els = insp.snapshot(int(w.winId()))
-    names = {(e.role, e.name) for e in els}
-    assert ("edit", "Email") in names and ("button", "Submit") in names
-    email = next(e for e in els if e.role == "edit" and e.name == "Email")
-    insp.act(email.id, "set_value", "uia@example.com")
-    submit = next(e for e in els if e.role == "button" and e.name == "Submit")
-    insp.act(submit.id, "invoke")
     for _ in range(10):
         app.processEvents()
         time.sleep(0.05)
+    hwnd = int(w.winId())
+    out = {}
+
+    def worker():
+        try:
+            insp = make_inspector()
+            out["available"] = insp.available
+            out["why"] = uia.last_error
+            els = []
+            for _ in range(10):  # Qt builds its accessibility tree on first use
+                els = insp.snapshot(hwnd)
+                if els:
+                    break
+                time.sleep(0.3)
+            out["names"] = {(e.role, e.name) for e in els}
+            out["snapshot_error"] = insp.last_error
+            email = next(e for e in els if e.role == "edit" and e.name == "Email")
+            insp.act(email.id, "set_value", "uia@example.com")
+            submit = next(e for e in els if e.role == "button" and e.name == "Submit")
+            insp.act(submit.id, "invoke")
+            out["ok"] = True
+        except Exception as e:  # reported below with the context gathered so far
+            out["error"] = f"{type(e).__name__}: {e}"
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    deadline = time.time() + 30
+    while t.is_alive() and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.02)
+    for _ in range(10):
+        app.processEvents()
+        time.sleep(0.05)
+    assert out.get("available"), out
+    assert ("edit", "Email") in out.get("names", set()) and ("button", "Submit") in out["names"], out
+    assert out.get("ok"), out
     assert w.form.fields["Email"].text() == "uia@example.com"
     assert w.form.submitted is not None
     w.close()

@@ -102,6 +102,7 @@ class Inspector:
     def __init__(self):
         self.elements: dict[int, UIElement] = {}
         self.last_snapshot_s = 0.0
+        self.last_error: Optional[str] = None  # why the latest snapshot came back empty
 
     def snapshot(self, hwnd: int, query: str = "", include_text: bool = False,
                  bounds: Optional[tuple[int, int, int, int]] = None) -> list[UIElement]:
@@ -182,9 +183,11 @@ if sys.platform == "win32":  # pragma: no cover - Windows only
             try:
                 root = uia.ElementFromHandle(hwnd)
                 arr = root.FindAllBuildCache(self.TREE_SCOPE_DESCENDANTS, self._local.on_screen, cache)
-            except Exception:
+            except Exception as e:
+                self.last_error = f"{type(e).__name__}: {e}"
                 self.elements = {}
                 return []
+            self.last_error = None if arr is not None and arr.Length else "the window exposed no elements"
             wanted = INTERACTIVE | (TEXTUAL if (include_text or query) else set())
             q = query.lower().strip()
             out: list[UIElement] = []
