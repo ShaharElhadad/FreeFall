@@ -9,7 +9,6 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QLayout,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -38,6 +37,8 @@ from .widgets import (
     hotkey_view,
     row,
     themed,
+    paint_shadows,
+    soft_shadow,
 )
 
 STEPS = 5
@@ -154,9 +155,7 @@ class Onboarding(QWidget):
         outer.setContentsMargins(30, 20, 30, 40)
         self.panel = Surface("card", 28)
         self.panel.setFixedWidth(520)
-        sh = QGraphicsDropShadowEffect(self.panel)
-        sh.setBlurRadius(60); sh.setOffset(0, 24); sh.setColor(QColor(0, 0, 0, 60))
-        self.panel.setGraphicsEffect(sh)
+        soft_shadow(self.panel, 48, 18, 48)
         outer.addWidget(self.panel)
         lay = QVBoxLayout(self.panel)
         lay.setContentsMargins(28, 24, 28, 28)
@@ -250,6 +249,16 @@ class Onboarding(QWidget):
             row(tr("ob.mic.lang"), self.voice_lang),
             row(tr("ob.mic.listen"), self.listen_toggle, tr("ob.mic.listen_desc")),
         ]))
+        v.addWidget(Label(tr("ob.voice.el_key"), 14, QFont.Medium))
+        el_row = QHBoxLayout()
+        self.el_field = LineField("ElevenLabs API key", password=True)
+        self.el_field.setLayoutDirection(Qt.LeftToRight)
+        el_row.addWidget(self.el_field, 1)
+        self.el_saved = Chip(tr("ob.ai.key_saved"), "success")
+        self.el_saved.setVisible(bool(get_api_key("elevenlabs")))
+        el_row.addWidget(self.el_saved)
+        v.addLayout(el_row)
+        v.addWidget(Label(tr("ob.voice.el_key_desc"), 12, role="secondary", wrap=True))
         v.addStretch(1)
         self.stack.addWidget(w)
 
@@ -352,6 +361,7 @@ class Onboarding(QWidget):
         self.back_btn.setVisible(i > 0)
         self.next_btn.setText(tr("ob.start") if i == 0 else tr("ob.finish") if i == STEPS - 1 else tr("ob.next"))
         self.adjustSize()
+        self.update()  # repaint the whole translucent window, not just the changed widgets
 
     def _next(self):
         if self.index == 1:
@@ -359,6 +369,15 @@ class Onboarding(QWidget):
             if key:
                 try:
                     set_api_key(self.provider.value, key)
+                except Exception:
+                    pass
+        if self.index == 2:
+            key = self.el_field.text().strip()
+            if key:
+                try:
+                    set_api_key("elevenlabs", key)
+                    self.el_field.clear()
+                    self.el_saved.setVisible(True)
                 except Exception:
                     pass
         if self.index < STEPS - 1:
@@ -384,6 +403,10 @@ class Onboarding(QWidget):
         s.save()
         self.finished.emit(s)
         self.close()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        paint_shadows(self, p)
 
     # dragging the frameless window
     def mousePressEvent(self, e):

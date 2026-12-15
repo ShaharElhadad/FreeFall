@@ -26,7 +26,7 @@ HE = {
     "cursor.move": "מצביע", "cursor.scroll": "גולל", "cursor.drag": "גורר", "cursor.drop": "משחרר",
     "cursor.draw": "מצייר", "cursor.mouse_down": "לוחץ", "cursor.mouse_up": "משחרר",
     # voice
-    "voice.unavailable": "הקול לא זמין: צריך מפתח OpenAI או את התוסף המקומי. אפשר להקליד.",
+    "voice.unavailable": "הקול לא זמין: צריך מפתח ElevenLabs או OpenAI, או את התוסף המקומי. אפשר להקליד.",
     "voice.mic_error": "המיקרופון לא זמין: {e}",
     "takeover": "השתמשת בעכבר או במקלדת. אמור ״המשך״ או תן הוראה חדשה.",
     # onboarding
@@ -35,7 +35,7 @@ HE = {
     "ob.welcome.body": "אומרים או מקלידים מה צריך, ו-Freefall לוחץ, מקליד ועובר בין אפליקציות בשבילך. אתה רואה כל צעד ויכול לעצור בכל רגע.",
     "ob.welcome.talk": "מדברים או מקלידים", "ob.welcome.stop": "עוצרים בכל רגע", "ob.welcome.approve": "מאשרים לפני שליחה, רכישה או מחיקה",
     "ob.ai.title": "באיזה AI להשתמש?", "ob.ai.claude_sub": "מומלץ · {model}", "ob.ai.key": "מפתח API",
-    "ob.ai.key_help": "או התחבר בלי מפתח עם ant auth login. המפתח נשמר במנהל האישורים של Windows, לא בקובץ.",
+    "ob.ai.key_help": "מפתח מהחשבון שלך אצל הספק; השימוש מחויב על החשבון הזה. המפתח נשמר מוצפן במנהל האישורים של Windows, לא בקובץ, ונשלח רק לספק עצמו.",
     "ob.ai.key_saved": "נשמר",
     "ob.mic.title": "נבדוק שהמיקרופון שומע אותך", "ob.mic.say": "תגיד משהו, למשל ״פתח את הדואר״",
     "ob.mic.heard": "שמעתי אותך", "ob.mic.silent": "עדיין לא שומע כלום", "ob.mic.device": "מיקרופון",
@@ -62,6 +62,12 @@ HE = {
     "st.about": "אודות", "st.version": "גרסה {v}", "st.restart_hotkey": "הקיצור החדש יופעל אחרי הפעלה מחדש.",
     "rec.auto": "אוטומטי", "rec.openai": "OpenAI", "rec.local": "Whisper מקומי", "rec.off": "כבוי",
     "tray.open": "פתח את Freefall", "tray.settings": "הגדרות…", "tray.logs": "תיקיית היומן", "tray.quit": "יציאה",
+    "rec.elevenlabs": "ElevenLabs",
+    "st.el_key": "מפתח ElevenLabs", "st.el_key_desc": "לזיהוי דיבור ולהקראה בקול טבעי",
+    "st.tts_engine": "מנוע הקראה", "st.tts_voice": "קול ההקראה", "st.tts_voice_desc": "מהקולות בחשבון ElevenLabs שלך",
+    "tts.auto": "אוטומטי", "tts.windows": "הקול של Windows", "tts.voice_default": "ברירת מחדל",
+    "ob.voice.el_key": "מפתח ElevenLabs (לא חובה)", "ob.voice.el_key_desc": "דיבור והקראה איכותיים, גם בעברית",
+    "tray.selftest": "בדיקה עצמית", "selftest.title": "Freefall · בדיקה עצמית", "selftest.running": "מריץ בדיקה עצמית…",
     "confirm.tray_title": "Freefall מחכה לאישור שלך",
 }
 
@@ -83,7 +89,7 @@ EN = {
     "cursor.click": "Clicking", "cursor.double_click": "Double-clicking", "cursor.triple_click": "Selecting",
     "cursor.move": "Pointing", "cursor.scroll": "Scrolling", "cursor.drag": "Dragging", "cursor.drop": "Dropping",
     "cursor.draw": "Drawing", "cursor.mouse_down": "Pressing", "cursor.mouse_up": "Releasing",
-    "voice.unavailable": "Voice needs an OpenAI key or the local add-on. You can type instead.",
+    "voice.unavailable": "Voice needs an ElevenLabs or OpenAI key, or the local add-on. You can type instead.",
     "voice.mic_error": "Microphone unavailable: {e}",
     "takeover": "You used the mouse or keyboard. Say “continue” or give a new instruction.",
     "ob.step": "Step {n} of {t}", "ob.next": "Continue", "ob.back": "Back", "ob.start": "Get started", "ob.finish": "Finish",
@@ -91,7 +97,7 @@ EN = {
     "ob.welcome.body": "Say or type what you need and Freefall clicks, types and switches apps for you. You see every step and can stop at any moment.",
     "ob.welcome.talk": "Speak or type", "ob.welcome.stop": "Stop any time", "ob.welcome.approve": "Approve before sending, buying or deleting",
     "ob.ai.title": "Which AI should I use?", "ob.ai.claude_sub": "Recommended · {model}", "ob.ai.key": "API key",
-    "ob.ai.key_help": "Or sign in without a key using ant auth login. Keys are stored in Windows Credential Manager, never in a file.",
+    "ob.ai.key_help": "A key from your own account with the provider; usage is billed to that account. Stored encrypted in Windows Credential Manager, never in a file, and sent only to the provider.",
     "ob.ai.key_saved": "Saved",
     "ob.mic.title": "Let's check the microphone hears you", "ob.mic.say": "Say something, like “open my email”",
     "ob.mic.heard": "I hear you", "ob.mic.silent": "Not hearing anything yet", "ob.mic.device": "Microphone",
@@ -117,6 +123,12 @@ EN = {
     "st.about": "About", "st.version": "Version {v}", "st.restart_hotkey": "The new shortcut takes effect after a restart.",
     "rec.auto": "Automatic", "rec.openai": "OpenAI", "rec.local": "Local Whisper", "rec.off": "Off",
     "tray.open": "Open Freefall", "tray.settings": "Settings…", "tray.logs": "Log folder", "tray.quit": "Quit",
+    "rec.elevenlabs": "ElevenLabs",
+    "st.el_key": "ElevenLabs key", "st.el_key_desc": "For speech recognition and natural-sounding replies",
+    "st.tts_engine": "Reading engine", "st.tts_voice": "Reading voice", "st.tts_voice_desc": "From the voices in your ElevenLabs account",
+    "tts.auto": "Automatic", "tts.windows": "Windows voice", "tts.voice_default": "Default",
+    "ob.voice.el_key": "ElevenLabs key (optional)", "ob.voice.el_key_desc": "High-quality speech and reading, Hebrew included",
+    "tray.selftest": "Self-test", "selftest.title": "Freefall · Self-test", "selftest.running": "Running the self-test…",
     "confirm.tray_title": "Freefall needs your OK",
 }
 

@@ -8,7 +8,6 @@ from typing import Optional
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLayout,
     QLineEdit,
@@ -34,6 +33,8 @@ from .widgets import (
     Surface,
     VoiceBars,
     group,
+    paint_shadows,
+    soft_shadow,
     themed,
 )
 
@@ -42,12 +43,6 @@ ORB_ICON = {"idle": "mic", "listening": "wave", "thinking": "loader", "acting": 
             "confirming": "alert", "paused": "pause", "done": "check", "error": "alert"}
 
 
-def _shadow(w: QWidget, blur: int = 32, y: int = 12, alpha: int = 40) -> None:
-    e = QGraphicsDropShadowEffect(w)
-    e.setBlurRadius(blur)
-    e.setOffset(0, y)
-    e.setColor(QColor(0, 0, 0, alpha))
-    w.setGraphicsEffect(e)
 
 
 class SpeedChip(RoundButton):
@@ -129,7 +124,7 @@ class Overlay(QWidget):
         bar.setSpacing(10)
         self.capsule = Surface("capsule", 30)
         self.capsule.setFixedSize(BAR_W - 70, 60)
-        _shadow(self.capsule, 32, 12, 36)
+        soft_shadow(self.capsule, 32, 12, 36)
         cap = QHBoxLayout(self.capsule)
         cap.setContentsMargins(8, 8, 8, 8)
         cap.setSpacing(10)
@@ -160,7 +155,7 @@ class Overlay(QWidget):
         cap.addWidget(self.stop)
         self.fab = RoundButton("mic", 60, 24, "fab")
         self.fab.setToolTip(tr("tip.mic"))
-        _shadow(self.fab, 24, 10, 40)
+        soft_shadow(self.fab, 24, 10, 40)
         self.fab.clicked.connect(lambda: self.mic_toggled.emit(not self._mic_on))
         bar.addWidget(self.capsule)
         bar.addWidget(self.fab)
@@ -169,7 +164,7 @@ class Overlay(QWidget):
         # ---------------- card ----------------
         self.card = Surface("card", 28)
         self.card.setFixedWidth(CARD_W)
-        _shadow(self.card, 32, 12, 28)
+        soft_shadow(self.card, 32, 12, 28)
         self.card_lay = QVBoxLayout(self.card)
         self.card_lay.setContentsMargins(20, 20, 20, 20)
         self.card_lay.setSpacing(16)
@@ -178,6 +173,15 @@ class Overlay(QWidget):
 
         manager().changed.connect(lambda _t: self.update())
         self.set_state("idle")
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QPainter
+
+        paint_shadows(self, QPainter(self))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.update()  # the window resizes with its content: repaint all of it
 
     # ------------------------------------------------------------ helpers
 

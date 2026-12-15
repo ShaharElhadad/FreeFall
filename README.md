@@ -45,7 +45,8 @@ Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחש
    - **Claude**: מריצים `ant auth login`, או מגדירים `ANTHROPIC_API_KEY`, או מזינים מפתח בהגדרות.
    - **OpenAI**: מגדירים `OPENAI_API_KEY` או מזינים מפתח בהגדרות. המפתח הזה משמש גם לזיהוי דיבור.
 4. הרצה: `python -m freefall`, או `Freefall.exe` מתוך ה-artifact של GitHub Actions (בלשונית Actions, בהרצה האחרונה).
-5. בדיקה עצמית בלי AI: `python -m freefall --selftest`
+5. בדיקה עצמית בלי AI: `python -m freefall --selftest`, או מתפריט המגש ← "בדיקה עצמית" (כולל בדיקת UI Automation; הדוח נשמר ב-`%APPDATA%\Freefall\selftest.txt`)
+6. קול: עם מפתח ElevenLabs (בהגדרות ← קול) הזיהוי וההקראה עוברים ל-ElevenLabs; בלי מפתח נעשה שימוש ב-OpenAI / Whisper מקומי ובקול של Windows.
 
 ### שימוש
 
@@ -83,7 +84,7 @@ It is an original, clean-room build modelled on the publicly described behaviour
 
 - **Designed UI.** Implements the Freefall design from Figma: a floating capsule with a detached mic, a status circle whose colour is the meaning (blue AI, orange needs approval, green done, red error), state cards (live transcript with voice bars, working steps, slide-to-approve, done, error), and a blue "pointer with tag" AI cursor. Light, dark or match Windows; Hebrew right-to-left by default, English optional; Heebo font bundled (OFL).
 - **First-run onboarding and settings.** Five onboarding steps (welcome, AI and key, mic test and language, look and shortcut, safety) and a settings window whose changes apply immediately.
-- **Speak or type.** `Ctrl+Alt+Space` summons the command bar. The mic listens continuously, with automatic end-of-utterance detection (OpenAI transcription or offline faster-whisper).
+- **Speak or type.** `Ctrl+Alt+Space` summons the command bar. The mic listens continuously, with automatic end-of-utterance detection (ElevenLabs Scribe, OpenAI transcription or offline faster-whisper). Replies can be read aloud with an ElevenLabs voice, falling back to the Windows voice.
 - **Real-time control.** In-memory screenshots (mss), raw `SendInput` injection, Unicode typing (any language, any keyboard layout), and per-monitor DPI-correct coordinates.
 - **Live corrections.** A new instruction cancels the in-flight model request, skips the rest of the current action batch, and goes to the model as a correction.
 - **You stay in control.** Physical `Esc` stops it. Your own mouse or keyboard use pauses it ("continue" resumes). Freefall's own injected input is ignored by these hooks. A glowing screen border and click ripples show what it's doing. Freefall's windows are excluded from its own screenshots, and clicks that land on them pass through to the app underneath.
@@ -105,7 +106,7 @@ pip install -e .                  # Python 3.10+, Windows 10 2004+ / 11
 pip install -e ".[local-voice]"   # optional offline speech recognition
 ant auth login                    # or set ANTHROPIC_API_KEY / OPENAI_API_KEY
 python -m freefall                # or run Freefall.exe from the CI artifact
-python -m freefall --selftest     # capture + input check, no AI calls
+python -m freefall --selftest     # capture + input + UI Automation check, no AI calls
 ```
 
 ### Benchmark

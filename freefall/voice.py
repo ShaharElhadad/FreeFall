@@ -120,6 +120,21 @@ class OpenAITranscriber(Transcriber):
         return (getattr(result, "text", None) or str(result)).strip()
 
 
+class ElevenLabsTranscriber(Transcriber):
+    """ElevenLabs speech-to-text (Scribe)."""
+
+    name = "ElevenLabs"
+
+    def __init__(self, api_key: str, model: str = ""):
+        from .elevenlabs import ElevenLabs
+
+        self.client = ElevenLabs(api_key)
+        self.model = model
+
+    def transcribe(self, pcm, language=""):
+        return self.client.transcribe(to_wav(pcm), language=language, model=self.model)
+
+
 class LocalWhisperTranscriber(Transcriber):
     """Offline transcription with faster-whisper (optional dependency)."""
 
@@ -137,8 +152,18 @@ class LocalWhisperTranscriber(Transcriber):
 
 
 def make_transcriber(kind: str, *, openai_key: Optional[str], openai_model: str,
-                     local_model: str) -> Optional[Transcriber]:
+                     local_model: str, elevenlabs_key: Optional[str] = None,
+                     elevenlabs_model: str = "") -> Optional[Transcriber]:
+    """auto: ElevenLabs, then OpenAI, then local Whisper - the first one available."""
     if kind == "off":
+        return None
+    if kind in ("elevenlabs", "auto") and elevenlabs_key:
+        try:
+            return ElevenLabsTranscriber(elevenlabs_key, elevenlabs_model)
+        except Exception:
+            if kind == "elevenlabs":
+                raise
+    if kind == "elevenlabs":
         return None
     if kind in ("openai", "auto") and openai_key:
         try:

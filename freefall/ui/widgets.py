@@ -9,6 +9,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import (
     Property,
     QEasingCurve,
+    QPoint,
     QPointF,
     QPropertyAnimation,
     QRectF,
@@ -90,6 +91,36 @@ class Headline(QLabel):
         bold = f'<span style="color:{css(t.text_primary)}; font-weight:600;">{escape(self.bold)}</span>' if self.bold else ""
         self.setText(f'<div style="line-height:130%;">{lead}{" " if lead and bold else ""}{bold}</div>')
         self.setStyleSheet("background: transparent;")
+
+
+def soft_shadow(w: QWidget, blur: int = 32, y: int = 12, alpha: int = 40) -> None:
+    """Give `w` a soft drop shadow, painted by its top-level window (`paint_shadows`).
+
+    QGraphicsDropShadowEffect is avoided on purpose: inside a translucent
+    window on Windows it leaves stale, half-transparent regions behind when
+    the content changes.
+    """
+    w._ff_shadow = (blur, y, alpha)
+
+
+def paint_shadows(host: QWidget, p: QPainter, layers: int = 12) -> None:
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    for w in host.findChildren(QWidget):
+        spec = getattr(w, "_ff_shadow", None)
+        if not spec or not w.isVisibleTo(host):
+            continue
+        blur, y, alpha = spec
+        o = w.mapTo(host, QPoint(0, 0))
+        base = QRectF(o.x(), o.y() + y, w.width(), w.height())
+        radius = float(getattr(w, "radius", min(w.width(), w.height()) / 2))
+        step_alpha = max(1, round(alpha / layers))
+        for i in range(layers):  # outermost and faintest first; they add up toward the centre
+            grow = blur / 2 * (1 - i / layers)
+            r = base.adjusted(-grow, -grow, grow, grow)
+            path = QPainterPath()
+            path.addRoundedRect(r, radius + grow, radius + grow)
+            p.fillPath(path, QColor(0, 0, 0, step_alpha))
 
 
 class Surface(QFrame):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
@@ -78,6 +79,7 @@ class SettingsWindow(QWidget):
     """Emits `changed(settings, key)` after every edit; the caller applies it."""
 
     changed = Signal(object, str)
+    voices_loaded = Signal(list)
 
     def __init__(self, settings: Settings, monitors: list[str], parent=None):
         super().__init__(parent)
@@ -166,7 +168,8 @@ class SettingsWindow(QWidget):
         self._refresh_key_chip()
 
         # voice
-        self.recognizer = Select([("auto", tr("rec.auto")), ("openai", tr("rec.openai")), ("local", tr("rec.local")), ("off", tr("rec.off"))], s.transcriber, 220)
+        self.recognizer = Select([("auto", tr("rec.auto")), ("elevenlabs", tr("rec.elevenlabs")), ("openai", tr("rec.openai")),
+                                  ("local", tr("rec.local")), ("off", tr("rec.off"))], s.transcriber, 220)
         self.recognizer.currentIndexChanged.connect(lambda _i: self._set("transcriber", self.recognizer.value()))
         self.voice_lang = Segmented([("he", "עברית"), ("en", "English"), ("", tr("lang.auto"))], s.language)
         self.voice_lang.changed.connect(lambda v: self._set("language", v))
@@ -174,12 +177,35 @@ class SettingsWindow(QWidget):
         self.listen.toggled.connect(lambda v: self._set("listen_while_working", v))
         self.speak = Toggle(s.speak_replies)
         self.speak.toggled.connect(lambda v: self._set("speak_replies", v))
+        el_box = QWidget()
+        el = QHBoxLayout(el_box)
+        el.setContentsMargins(0, 0, 0, 0)
+        el.setSpacing(8)
+        self.el_key = LineField("••••••••••••", password=True)
+        self.el_key.setFixedWidth(200)
+        self.el_key.setLayoutDirection(Qt.LeftToRight)
+        self.el_key.editingFinished.connect(self._el_key_changed)
+        self.el_chip = Chip(tr("ob.ai.key_saved"), "success")
+        el.addWidget(self.el_chip)
+        el.addWidget(self.el_key)
+        self.tts_engine = Select([("auto", tr("tts.auto")), ("elevenlabs", "ElevenLabs"), ("windows", tr("tts.windows"))],
+                                 s.tts_engine, 220)
+        self.tts_engine.currentIndexChanged.connect(lambda _i: self._set("tts_engine", self.tts_engine.value()))
+        self.el_voice = Select([(s.elevenlabs_voice_id, tr("tts.voice_default") if not s.elevenlabs_voice_id
+                                 else s.elevenlabs_voice_id)], s.elevenlabs_voice_id, 220)
+        self.el_voice.currentIndexChanged.connect(lambda _i: self._set("elevenlabs_voice_id", self.el_voice.value() or ""))
+        self.voices_loaded.connect(self._fill_voices)
         section("voice", tr("st.voice"), [
             row(tr("st.recognizer"), self.recognizer),
             row(tr("ob.mic.lang"), self.voice_lang),
             row(tr("ob.mic.listen"), self.listen, tr("ob.mic.listen_desc")),
             row(tr("st.speak"), self.speak),
+            row(tr("st.el_key"), el_box, tr("st.el_key_desc")),
+            row(tr("st.tts_engine"), self.tts_engine),
+            row(tr("st.tts_voice"), self.el_voice, tr("st.tts_voice_desc")),
         ])
+        self._refresh_el_chip()
+        self._load_voices()
 
         # control & safety
         self.pause = Toggle(s.pause_on_user_input)
@@ -297,6 +323,54 @@ class SettingsWindow(QWidget):
 
     def _refresh_key_chip(self):
         self.key_chip.setVisible(bool(get_api_key(self.s.provider)))
+
+    # -- ElevenLabs --
+
+    def _el_key_changed(self):
+        text = self.el_key.text().strip()
+        if not text:
+            return
+        try:
+            set_api_key("elevenlabs", text)
+        except Exception:
+            return
+        self.el_key.clear()
+        self._refresh_el_chip()
+        self.changed.emit(self.s, "elevenlabs_key")
+        self._load_voices()
+
+    def _refresh_el_chip(self):
+        has = bool(get_api_key("elevenlabs"))
+        self.el_chip.setVisible(has)
+        self.el_voice.setEnabled(has)
+
+    def _load_voices(self):
+        """Fetch the account's voices off the UI thread; fills the voice list."""
+        key = get_api_key("elevenlabs")
+        if not key:
+            return
+
+        def work():
+            try:
+                from ..elevenlabs import ElevenLabs
+
+                voices = ElevenLabs(key, timeout=15).voices()
+            except Exception:
+                return
+            self.voices_loaded.emit([(v.voice_id, v.name) for v in voices])
+
+        threading.Thread(target=work, name="freefall-voices", daemon=True).start()
+
+    def _fill_voices(self, voices: list):
+        current = self.s.elevenlabs_voice_id
+        self.el_voice.blockSignals(True)
+        self.el_voice.clear()
+        self.el_voice.addItem(tr("tts.voice_default"), "")
+        for vid, name in voices:
+            self.el_voice.addItem(name, vid)
+        i = self.el_voice.findData(current)
+        self.el_voice.setCurrentIndex(i if i >= 0 else 0)
+        self.el_voice.blockSignals(False)
 
     def _open_logs(self):
         path = app_dir() / "logs"

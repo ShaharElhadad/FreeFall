@@ -53,12 +53,16 @@ class Settings:
 
     # Voice
     voice_enabled: bool = True
-    transcriber: str = "auto"  # "auto" | "openai" | "local" | "off"
+    transcriber: str = "auto"  # "auto" | "elevenlabs" | "openai" | "local" | "off"
     transcription_model: str = "gpt-4o-transcribe"
     local_whisper_model: str = "small"
     language: str = ""  # ISO code such as "he" or "en"; empty = auto-detect
     listen_while_working: bool = True  # speak to interrupt and redirect
-    speak_replies: bool = False  # read the final answer aloud (Windows SAPI)
+    speak_replies: bool = False  # read the final answer aloud
+    tts_engine: str = "auto"  # "auto" (ElevenLabs when a key is set) | "elevenlabs" | "windows"
+    elevenlabs_stt_model: str = "scribe_v3"
+    elevenlabs_tts_model: str = "eleven_v3"
+    elevenlabs_voice_id: str = ""  # empty: the account's first voice
 
     # Control & safety
     hotkey_summon: str = "ctrl+alt+space"
@@ -93,7 +97,7 @@ class Settings:
 
 
 def get_api_key(provider: str) -> str | None:
-    env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}[provider]
+    env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}[provider]
     if os.environ.get(env):
         return os.environ[env]
     try:

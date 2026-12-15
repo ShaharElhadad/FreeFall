@@ -33,7 +33,8 @@ from .winput import default_driver
 
 WORKING = {State.THINKING.value, State.ACTING.value, State.CONFIRMING.value}
 BACKEND_KEYS = {"provider", "model", "api_key", "confirm_sensitive_actions"}
-VOICE_KEYS = {"transcriber", "language"}
+VOICE_KEYS = {"transcriber", "language", "elevenlabs_key", "elevenlabs_stt_model"}
+TTS_KEYS = {"tts_engine", "elevenlabs_key", "elevenlabs_voice_id", "elevenlabs_tts_model", "language"}
 
 
 class Controller(QObject):
@@ -67,7 +68,8 @@ class Controller(QObject):
         self.session.describe = describe
         self.executor.ui_enabled = settings.ui_automation
         self.voice: Optional[VoiceListener] = None
-        self.speaker = Speaker(on_busy=self._on_speaking_reply)
+        self.speaker = Speaker(on_busy=self._on_speaking_reply, on_error=self.log_error)
+        self._configure_speaker()
         self.hooks = Hooks(
             settings.hotkey_summon,
             on_hotkey=self.bridge.hotkey.emit,
@@ -120,6 +122,7 @@ class Controller(QObject):
         b.point.connect(self.glow.ripple)
         b.mic_level.connect(self._on_level)
         b.mic_speaking.connect(self._on_mic_speaking)
+        b.selftest_done.connect(self._show_selftest)
         b.heard.connect(self._on_heard)
         b.voice_error.connect(lambda m: o.show_detail(m))
         b.hotkey.connect(self.toggle)
@@ -146,6 +149,7 @@ class Controller(QObject):
         menu.addAction(QAction(tr("tray.open"), menu, triggered=self.show))
         menu.addAction(QAction(tr("tray.settings"), menu, triggered=self.open_settings))
         menu.addAction(QAction(tr("tray.logs"), menu, triggered=self._open_logs))
+        menu.addAction(QAction(tr("tray.selftest"), menu, triggered=self.run_selftest))
         menu.addSeparator()
         menu.addAction(QAction(tr("tray.quit"), menu, triggered=self.quit))
         self.tray.setContextMenu(menu)
@@ -279,6 +283,8 @@ class Controller(QObject):
                 transcriber = make_transcriber(
                     self.settings.transcriber,
                     openai_key=get_api_key("openai"),
+                    elevenlabs_key=get_api_key("elevenlabs"),
+                    elevenlabs_model=self.settings.elevenlabs_stt_model,
                     openai_model=self.settings.transcription_model,
                     local_model=self.settings.local_whisper_model,
                 )
@@ -397,6 +403,52 @@ class Controller(QObject):
         if key in VOICE_KEYS and self.voice is not None:
             self._set_voice(False)
             self._set_voice(True)
+        if key in TTS_KEYS:
+            self._configure_speaker()
+
+    def _configure_speaker(self) -> None:
+        s = self.settings
+        key = get_api_key("elevenlabs")
+        engine = "elevenlabs" if (s.tts_engine == "elevenlabs" or (s.tts_engine == "auto" and key)) else "windows"
+        self.speaker.configure(engine=engine, elevenlabs_key=key, voice_id=s.elevenlabs_voice_id,
+                               model=s.elevenlabs_tts_model, language=s.language)
+
+    def log_error(self, text: str) -> None:
+        try:
+            self.log.write("voice_error", text=text)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ self-test
+
+    def run_selftest(self) -> None:
+        """Run the self-test off the UI thread and show the report."""
+        import threading
+
+        from .selftest import collect, report, report_path
+
+        self.tray.showMessage(tr("selftest.title"), tr("selftest.running"), QSystemTrayIcon.Information, 3000)
+
+        def work():
+            try:
+                text = report(collect())
+            except Exception as e:
+                text = f"[FAIL] self-test: {type(e).__name__}: {e}"
+            try:
+                report_path().write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + text + "\n", encoding="utf-8")
+            except OSError:
+                pass
+            self.bridge.selftest_done.emit(text)
+
+        threading.Thread(target=work, name="freefall-selftest", daemon=True).start()
+
+    def _show_selftest(self, text: str) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(QMessageBox.Information, tr("selftest.title"), text)
+        box.setLayoutDirection(Qt.LeftToRight)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.exec()
 
     def _apply_all(self, s: Settings) -> None:
         for key in ("monitor", "blocked_apps", "max_steps", "pipeline_actions", "ui_automation",
