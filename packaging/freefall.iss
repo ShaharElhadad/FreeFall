@@ -29,8 +29,45 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 
 [Languages]
-Name: "hebrew"; MessagesFile: "compiler:Languages\Hebrew.isl"
+; Each translation is used only if this Inno Setup installation ships it.
+#define LangDir AddBackslash(CompilerPath)
 Name: "english"; MessagesFile: "compiler:Default.isl"
+#if FileExists(LangDir + "Languages\Hebrew.isl")
+Name: "hebrew"; MessagesFile: "compiler:Languages\Hebrew.isl"
+#endif
+#if FileExists(LangDir + "Languages\Arabic.isl")
+Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
+#endif
+#if FileExists(LangDir + "Languages\Russian.isl")
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+#endif
+#if FileExists(LangDir + "Languages\Spanish.isl")
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+#endif
+#if FileExists(LangDir + "Languages\Japanese.isl")
+Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+#endif
+#if FileExists(LangDir + "Languages\French.isl")
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+#endif
+#if FileExists(LangDir + "Languages\German.isl")
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+#endif
+#if FileExists(LangDir + "Languages\BrazilianPortuguese.isl")
+Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+#endif
+#if FileExists(LangDir + "Languages\Italian.isl")
+Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+#endif
+#if FileExists(LangDir + "Languages\Korean.isl")
+Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+#endif
+#if FileExists(LangDir + "Languages\Turkish.isl")
+Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
+#endif
+#if FileExists(LangDir + "Languages\ChineseSimplified.isl")
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

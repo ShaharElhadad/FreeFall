@@ -341,3 +341,119 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
         bar.close()
         target.close()
         app.processEvents()
+
+
+WEB_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>FreeFall Web Test</title></head>
+<body style="font-family:sans-serif">
+<h1>Contact form</h1>
+<p>Fill in your email and press Send.</p>
+<label>Email <input id="email" type="email"></label>
+<button onclick="document.getElementById('out').textContent='Thanks, '+document.getElementById('email').value">Send</button>
+<p id="out"></p>
+<div style="height:3000px"></div>
+<h2>Far away</h2>
+<a href="#docs" id="docs">Docs</a>
+</body></html>"""
+
+
+def _find_window(title_part: str, timeout: float = 20.0) -> int:
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        n = user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        if title_part in buf.value and user32.IsWindowVisible(hwnd):
+            found.append(int(hwnd))
+        return True
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        found.clear()
+        user32.EnumWindows(PROC(cb), 0)
+        if found:
+            return found[0]
+        time.sleep(0.3)
+    return 0
+
+
+def _browser() -> str:
+    import os
+
+    for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""),
+                 os.environ.get("LOCALAPPDATA", "")):
+        for rel in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"):
+            p = os.path.join(base, rel)
+            if base and os.path.isfile(p):
+                return p
+    return ""
+
+
+def test_read_and_fill_a_real_web_page(tmp_path):
+    """The web mode on a real browser: read the page as text, fill a field and press a
+    button by id (no mouse, no screenshot), and see the page change."""
+    import re
+    import subprocess
+    import time
+
+    from freefall.uia import make_inspector
+
+    exe = _browser()
+    if not exe:
+        pytest.skip("no Chrome or Edge on this machine")
+    page = tmp_path / "page.html"
+    page.write_text(WEB_PAGE, encoding="utf-8")
+    profile = tmp_path / "profile"
+    proc = subprocess.Popen([exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                             "--disable-features=Translate", "--new-window", page.as_uri()])
+    try:
+        hwnd = _find_window("FreeFall Web Test")
+        assert hwnd, "the browser window did not appear"
+        insp = make_inspector()
+        assert insp.available
+        text, t0 = "", time.perf_counter()
+        while time.perf_counter() - t0 < 20 and "Email" not in text:
+            text = insp.read_page(hwnd, "interactive")
+            if "Email" not in text:
+                time.sleep(0.5)
+        first_s = time.perf_counter() - t0
+        t1 = time.perf_counter()
+        text = insp.read_page(hwnd, "interactive")
+        again_s = time.perf_counter() - t1
+        print(f"\n{exe.split(chr(92))[-1]}: first read {first_s:.2f}s, next read {again_s * 1000:.0f} ms, "
+              f"via {insp.last_path}\n{text}")
+        assert "Contact form" in text and "Email" in text and "Send" in text
+
+        def find(role, name):
+            m = re.search(rf"#(\d+) {role} \"{name}", text)
+            assert m, f"{role} {name} not listed"
+            return int(m.group(1))
+
+        email, send = find("edit", "Email"), find("button", "Send")
+        assert re.search(r'link "Docs".*\(below\)', text), "the far link should be marked (below)"
+        t2 = time.perf_counter()
+        insp.act(email, "set_value", "dana@example.com")
+        insp.act(send, "invoke")
+        act_s = time.perf_counter() - t2
+        done = ""
+        for _ in range(20):
+            done = insp.read_page(hwnd, "all")
+            if "Thanks, dana@example.com" in done:
+                break
+            time.sleep(0.2)
+        print(f"fill + press: {act_s * 1000:.0f} ms")
+        assert "Thanks, dana@example.com" in done
+        title, url = insp.page_info(hwnd)
+        assert title == "FreeFall Web Test" and url.startswith("file:"), (title, url)
+        body = insp.read_page(hwnd, "text")
+        assert "Fill in your email" in body
+        docs = find("link", "Docs")
+        insp.act(docs, "scroll_into_view")
+    finally:
+        proc.kill()

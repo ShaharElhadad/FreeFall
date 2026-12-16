@@ -21,7 +21,7 @@ def app():
     a = QApplication.instance() or QApplication([])
     from freefall.app import setup_ui
 
-    setup_ui(a, Settings())
+    setup_ui(a, Settings(ui_language="he"))
     yield a
 
 
@@ -165,7 +165,7 @@ def test_hebrew_step_descriptions(app):
     assert describe(Action("element", element_id=3, element_action="set_value", text="x@y.z")) == "מילוי שדה: ״x@y.z״"
     strings.set_language("en")
     try:
-        assert describe(Action("click", 1, 2)) == "Click at (1, 2)"
+        assert describe(Action("click", 1, 2)) == "Click"
     finally:
         strings.set_language("he")
 

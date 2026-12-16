@@ -141,6 +141,7 @@ class Onboarding(QWidget):
     """Frameless, rounded window. Emits `finished(settings)` after the last step."""
 
     finished = Signal(object)
+    language_changed = Signal(str)  # the app restarts in the new language
 
     def __init__(self, settings: Settings, mic_level_source: Optional[Callable[[Callable[[float], None]], None]] = None):
         super().__init__(None)
@@ -208,6 +209,11 @@ class Onboarding(QWidget):
             row(tr("ob.welcome.stop"), hotkey_view("Esc"), icon="stop"),
             row(tr("ob.welcome.approve"), icon="shield"),
         ]))
+        from .strings import language_items
+
+        self.ui_lang = Select(language_items(), s.ui_language, 220)
+        self.ui_lang.currentIndexChanged.connect(lambda _i: self._ui_language_changed())
+        v.addWidget(group([row(tr("ob.lang"), self.ui_lang)]))
         v.addStretch(1)
         self.stack.addWidget(w)
 
@@ -243,7 +249,9 @@ class Onboarding(QWidget):
         self.heard = Chip(tr("ob.mic.silent"), "control")
         ml.addWidget(self.heard, 0, Qt.AlignHCenter)
         v.addWidget(mic)
-        self.voice_lang = Segmented([("he", tr("lang.he")), ("en", "English"), ("", tr("lang.auto"))], s.language)
+        from .strings import language_items
+
+        self.voice_lang = Select([("", tr("lang.auto"))] + language_items(auto_label=False), s.language, 220)
         self.listen_toggle = Toggle(s.listen_while_working)
         v.addWidget(group([
             row(tr("ob.mic.lang"), self.voice_lang),
@@ -337,6 +345,14 @@ class Onboarding(QWidget):
         self.provider_sub.setText(tr("ob.ai.claude_sub", model=model) if key == "anthropic" else model)
         self.key_saved.setVisible(bool(get_api_key(key)))
 
+    def _ui_language_changed(self):
+        code = self.ui_lang.value()
+        if code == self.s.ui_language:
+            return
+        self.s.ui_language = code
+        self.s.save()
+        self.language_changed.emit(code)
+
     def _pick_theme(self, key: str):
         for k, c in self.theme_cards.items():
             c.set_selected(k == key)
@@ -392,7 +408,7 @@ class Onboarding(QWidget):
     def _finish(self):
         s = self.s
         s.provider = self.provider.value
-        s.language = self.voice_lang.value
+        s.language = self.voice_lang.value() or ""
         s.listen_while_working = self.listen_toggle.isChecked()
         s.speed = self.speed.value
         s.confirm_sensitive_actions = self.confirm_toggle.isChecked()

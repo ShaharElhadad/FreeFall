@@ -36,7 +36,7 @@ DEFAULT_BLOCKED_APPS = [
 class Settings:
     # Interface
     theme: str = "light"  # "light" | "dark" | "system"
-    ui_language: str = "he"  # "he" (RTL) | "en"
+    ui_language: str = "auto"  # "auto" (the Windows language) or a code from ui.strings.LANGUAGES
     onboarded: bool = False
 
     # AI backend
@@ -67,6 +67,7 @@ class Settings:
     # Control & safety
     hotkey_summon: str = "ctrl+alt+space"
     pause_on_user_input: bool = True  # a physical click or keypress pauses the agent
+    browser_text_first: bool = True  # in browsers, read pages as text instead of screenshots
     return_cursor: bool = True  # give the mouse back to the user after each agent action
     confirm_sensitive_actions: bool = True
     blocked_apps: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))

@@ -32,7 +32,9 @@ from .executor import ActionBlocked, Executor
 from .speed import SpeedProfile, get_speed
 
 IDLE_RESET_SECONDS = 15 * 60
-OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list", "trace"}
+OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list", "trace", "read_page"}
+# Steps that need no eyes on the screen: in a browser, their result is the page as text.
+TEXT_FRIENDLY = {"element", "key", "type", "paste", "navigate", "wait", "read_page", "ui_list", "scroll"}
 
 
 class State(str, Enum):
@@ -100,6 +102,7 @@ class Session:
         self.attach_screenshots = attach_screenshots
         self.max_steps = max_steps
         self.pipeline = pipeline
+        self.browser_text_first = True  # in browsers, keyboard/element steps report the page as text
         self.describe: Callable = lambda action: action.describe()  # label shown to the user
         self.log = log or ActionLog(enabled=False)
         self.foreground = foreground
@@ -458,6 +461,7 @@ class _Batch:
         self.failed = False
         self.acted = False
         self.detail = False
+        self.visual = False  # an action that needs a screenshot to check (pointer at coordinates, drawing)
         self.early_count = 0
         self.ui_s = 0.0
         self._finishing = False
@@ -536,6 +540,8 @@ class _Batch:
                 break
             if action.kind not in OBSERVE_ONLY:
                 self.acted = True
+            if action.kind not in TEXT_FRIENDLY:
+                self.visual = True
             if action.kind in ("path", "zoom", "shape"):
                 self.detail = True
             if r.frame is not None:
@@ -565,6 +571,23 @@ class _Batch:
         self._attach_screens(computer_results, screen_results)
         return results
 
+    def _text_result(self, last: CallResult) -> bool:
+        """Browser, keyboard/element steps only: report the page as text, no screenshot."""
+        s = self.s
+        if self.visual or not s.browser_text_first or not s.executor.ui_available:
+            return False
+        from .uia import is_browser
+
+        fg = s.foreground()
+        if not is_browser(fg.process):
+            return False
+        page = s.executor.page_snapshot("interactive", limit_chars=6000)
+        if not page:
+            return False
+        last.text = ((last.text or "OK") + f" Active window: {fg.describe()}. The page now (as text; "
+                     "take a screenshot if you need to see it):\n" + page)
+        return True
+
     def _attach_screens(self, computer_results: list[CallResult], screen_results: list[CallResult]) -> None:
         s = self.s
         needs_all = getattr(s.backend, "needs_frame_per_computer_call", False)
@@ -585,6 +608,8 @@ class _Batch:
             return
         if self.acted:
             time.sleep(self.speed.settle_seconds)  # let the UI react
+        if not needs_all and self._text_result(last):
+            return
         frame = s.executor.screenshot()
         note = f" Screen after these actions is attached. Active window: {s.foreground().describe()}."
         if self.speed.ui_auto and s.executor.ui_available and self.acted:

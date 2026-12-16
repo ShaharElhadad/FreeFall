@@ -7,7 +7,10 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 a = Analysis(
     [os.path.join(ROOT, "packaging", "launcher.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "freefall", "assets"), os.path.join("freefall", "assets"))],
+    datas=[
+        (os.path.join(ROOT, "freefall", "assets"), os.path.join("freefall", "assets")),
+        (os.path.join(ROOT, "freefall", "locales"), os.path.join("freefall", "locales")),
+    ],
     hiddenimports=[
         "freefall.agent.anthropic_backend",
         "freefall.agent.openai_backend",

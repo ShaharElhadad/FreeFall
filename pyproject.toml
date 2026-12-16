@@ -37,7 +37,7 @@ version = { attr = "freefall.__version__" }
 include = ["freefall*"]
 
 [tool.setuptools.package-data]
-freefall = ["assets/fonts/*"]
+freefall = ["assets/fonts/*", "locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

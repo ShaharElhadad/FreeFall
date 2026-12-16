@@ -196,6 +196,8 @@ class Executor:
             if not self.ui_available:
                 return ActionResult(False, "UI Automation is not available here; use the screenshot and zoom.")
             return ActionResult(True, self.ui_snapshot(query=a.text or "", limit=200))
+        if k == "read_page":
+            return self._read_page(a.detail or "interactive", a.text or "")
 
         self.check_target()
 
@@ -300,10 +302,63 @@ class Executor:
         if k == "trace":
             return self._trace(a)
 
+        if k == "navigate":
+            return self._navigate(a.text or "")
+
         if k == "shape":
             return self._draw_shape(a)
 
         return ActionResult(False, f"Unsupported action: {k}")
+
+    # -- web pages -------------------------------------------------------------------
+
+    def page_snapshot(self, mode: str = "interactive", query: str = "", limit_chars: int = 12000) -> str:
+        """The active window's page (browser) as text with element ids ("" if none)."""
+        if not self.ui_available:
+            return ""
+        fg = self.foreground()
+        if not fg.hwnd or (fg.process and fg.process in self.blocked):
+            return ""
+        t0 = time.perf_counter()
+        text = self.inspector.read_page(fg.hwnd, mode=mode, query=query, limit_chars=limit_chars)
+        self.last_ui_s = time.perf_counter() - t0
+        return text
+
+    def _read_page(self, mode: str, query: str) -> ActionResult:
+        if not self.ui_available:
+            return ActionResult(False, "Reading pages needs Windows UI Automation, which is not available here.")
+        text = self.page_snapshot(mode, query)
+        if not text:
+            return ActionResult(False, "No page found in the active window. Use ui_elements or a screenshot.")
+        if mode != "text":
+            text += "\n(Use element_action with these ids; elements marked (below) are scrolled to automatically.)"
+        return ActionResult(True, text)
+
+    def _navigate(self, url: str) -> ActionResult:
+        """Open a URL in the active browser tab: address bar, paste, Enter, wait for the page."""
+        from .uia import is_browser
+
+        fg = self.foreground()
+        if not is_browser(fg.process):
+            return ActionResult(False, f"The active window is not a browser ({fg.describe()}). Open or switch to one first.")
+        before = self.inspector.page_info(fg.hwnd)[1] if self.ui_available else ""
+        d = self.driver
+        d.press_combo(["ctrl"], "l", 1)
+        time.sleep(0.08)
+        r = self._paste(url)
+        if not r.ok:
+            d.type_text(url, 0.0)
+        d.press_combo([], "enter", 1)
+        title, now = "", ""
+        if self.ui_available:
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline and not self.should_abort():
+                time.sleep(0.25)
+                title, now = self.inspector.page_info(fg.hwnd)
+                if now and now != before:
+                    break
+        return ActionResult(True, f'Opened {now or url}' + (f' "{title}"' if title else "")
+                            + ". Use read_page to read it.")
 
     # -- shapes ------------------------------------------------------------------
 
@@ -455,6 +510,14 @@ class Executor:
         try:
             if a.element_action in ("click", "double_click", "right_click"):
                 l, t, r, b = insp.current_rect(a.element_id)
+                m = self._geo().monitor
+                if b <= m.top or t >= m.bottom or r <= m.left or l >= m.right:
+                    try:  # off screen (further down the page): bring it into view first
+                        insp.act(a.element_id, "scroll_into_view")
+                        time.sleep(0.15)
+                        l, t, r, b = insp.current_rect(a.element_id)
+                    except Exception:
+                        pass
                 if r - l < 1 or b - t < 1:
                     return ActionResult(False, f"Element #{a.element_id} is not visible.")
                 px, py = (l + r) // 2, (t + b) // 2

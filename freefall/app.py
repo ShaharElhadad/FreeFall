@@ -81,6 +81,7 @@ class Controller(QObject):
         self.hooks.takeover_enabled = settings.pause_on_user_input
         self.executor.block_user_mouse = self.hooks.block_mouse
         self.executor.return_cursor = settings.return_cursor
+        self.session.browser_text_first = settings.browser_text_first
         self._return_focus_to = 0
         self._own_hwnds: list[int] = []
         self._last_request = ""
@@ -204,6 +205,7 @@ class Controller(QObject):
 
     def open_onboarding(self) -> None:
         self._onboarding = Onboarding(self.settings, mic_level_source=self._level_listeners.append)
+        self._onboarding.language_changed.connect(lambda _code: self.restart())
         self._onboarding.finished.connect(self._onboarding_done)
         screen = QGuiApplication.primaryScreen().availableGeometry()
         self._onboarding.adjustSize()
@@ -416,11 +418,12 @@ class Controller(QObject):
             self.hooks.takeover_enabled = s.pause_on_user_input
         elif key == "return_cursor":
             self.executor.return_cursor = s.return_cursor
+        elif key == "browser_text_first":
+            self.session.browser_text_first = s.browser_text_first
         elif key == "speed":
             self.overlay.speed.set_speed(s.speed)
         elif key == "ui_language":
-            self.tray.showMessage("FreeFall", "השפה תתעדכן אחרי הפעלה מחדש / Restart to apply the language.",
-                                  QSystemTrayIcon.Information, 4000)
+            self._offer_restart()
         if key in BACKEND_KEYS:
             # backend-affecting changes start a fresh conversation
             self.session.new_conversation()
@@ -573,6 +576,29 @@ class Controller(QObject):
         QProcess.startDetached(sys.executable, ["-m", "freefall"], repo)
         self.quit()
 
+    def _offer_restart(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        strings.set_language(self.settings.ui_language)  # ask in the new language
+        box = QMessageBox(QMessageBox.Information, "FreeFall", tr("st.restart_lang"))
+        box.setLayoutDirection(strings.direction())
+        now = box.addButton(tr("st.restart_now"), QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is now:
+            self.restart()
+
+    def restart(self) -> None:
+        """Start a fresh FreeFall and quit this one (used to switch the language)."""
+        from PySide6.QtCore import QProcess
+
+        self.settings.save()
+        if getattr(sys, "frozen", False):
+            QProcess.startDetached(sys.executable, [])
+        else:
+            QProcess.startDetached(sys.executable, ["-m", "freefall"])
+        self.quit()
+
     def _show_selftest(self, text: str) -> None:
         from PySide6.QtWidgets import QMessageBox
 
@@ -600,7 +626,8 @@ def setup_ui(app: QApplication, settings: Settings) -> None:
     strings.set_language(settings.ui_language)
     family = theme.load_fonts()
     theme.FONT_FAMILY = family
-    f = QFont(family)
+    f = QFont()
+    f.setFamilies(theme.families())
     f.setPixelSize(14)
     app.setFont(f)
     app.setLayoutDirection(strings.direction())

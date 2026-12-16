@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..speed import SPEEDS
 from . import icons
-from .strings import direction, tr
+from .strings import direction, quoted, tr
 from .theme import STATE_BLOOM, css, current, font, manager
 from .widgets import (
     Chip,
@@ -473,7 +473,7 @@ class Overlay(QWidget):
         if text:
             self.input.setPlaceholderText(text)
         self.voice_bars = VoiceBars()
-        quote = Label(f"״{text}״" if text and direction() == Qt.RightToLeft else (f"“{text}”" if text else ""),
+        quote = Label(quoted(text) if text else "",
                       20, QFont.DemiBold, wrap=True)
         self._fit(quote, CARD_W - 40)
         items = [quote] if text else []
@@ -520,7 +520,7 @@ class Overlay(QWidget):
             lay.addWidget(IconLabel("loader" if now else "check", "brand" if now else "success", 18))
             lay.addWidget(Label(s, 15, QFont.DemiBold if now else QFont.Normal, "primary" if now else "secondary"), 1)
             if now:
-                lay.addWidget(Chip("עכשיו" if direction() == Qt.RightToLeft else "Now", "brand"))
+                lay.addWidget(Chip(tr("chip.now"), "brand"))
             rows.append(r)
         head = QHBoxLayout()
         lead = (self._request[:60] + "…") if len(self._request) > 60 else self._request
