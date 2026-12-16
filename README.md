@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+    <img src="docs/logo-light.png" alt="FreeFall" width="140">
+  </picture>
+</p>
+
 # FreeFall: voice-controlled computer use for Windows
 
 ![FreeFall at work: the command bar asks for approval before sending an email](docs/preview.png)

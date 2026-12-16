@@ -45,31 +45,20 @@ STEPS = 5
 
 
 class AppIcon(QWidget):
-    """Blue rounded square with three descending chevrons."""
+    """The FreeFall app icon."""
 
     def __init__(self, size: int = 72, parent=None):
         super().__init__(parent)
         self.setFixedSize(size, size)
 
     def paintEvent(self, _):
-        from PySide6.QtGui import QPainterPath, QPen
+        from .icon import ICON
 
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        s = self.width() / 72
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#2F6FEB"))
-        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 20 * s, 20 * s)
-        for i, alpha in enumerate((0.45, 0.75, 1.0)):
-            c = QColor(255, 255, 255)
-            c.setAlphaF(alpha)
-            p.setPen(QPen(c, 5 * s, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            y = (20 + 12 * i) * s
-            path = QPainterPath()
-            path.moveTo(22 * s, y)
-            path.lineTo(36 * s, y + 10 * s)
-            path.lineTo(50 * s, y)
-            p.drawPath(path)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        from PySide6.QtGui import QPixmap
+
+        p.drawPixmap(self.rect(), QPixmap(str(ICON)))
 
 
 class ThemeCard(QFrame):
