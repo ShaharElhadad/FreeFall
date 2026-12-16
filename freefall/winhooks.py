@@ -3,7 +3,11 @@
 * A registered hotkey (default ctrl+alt+space) summons Freefall from anywhere.
 * While the agent is working ("armed"):
     - a physical Escape press stops it immediately;
-    - physical mouse or keyboard use pauses it, so the user can take over.
+    - a physical click or keypress pauses it, so the user can take over.
+      Just moving the mouse does not: the user keeps their own pointer.
+* During each of the agent's mouse actions (a few milliseconds, or one
+  drawing) the user's physical mouse is held off, so the two never fight
+  over the cursor; a click made then counts as taking over.
   Input that Freefall injects itself is ignored: Windows flags it as injected.
 """
 
@@ -11,11 +15,12 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from typing import Callable
 
 from .actions import KeyParseError, parse_combo
 
-TAKEOVER_PIXELS = 40
+BLOCK_MAX_SECONDS = 20.0  # safety: the user's mouse is never held longer than this
 
 
 class Hooks:
@@ -35,11 +40,28 @@ class Hooks:
         self._thread_id = 0
         self._thread: threading.Thread | None = None
         self.error: str | None = None
+        self._block_until = 0.0
+        self._clicked_while_blocked = False
+
+    def block_mouse(self, on: bool) -> None:
+        """Hold off the user's physical mouse during one agent mouse action."""
+        if on:
+            self._block_until = time.monotonic() + BLOCK_MAX_SECONDS
+            return
+        self._block_until = 0.0
+        if self._clicked_while_blocked:
+            self._clicked_while_blocked = False
+            if self.armed and self.takeover_enabled:
+                threading.Thread(target=self.on_user_input, args=("mouse",), daemon=True).start()
+
+    @property
+    def mouse_blocked(self) -> bool:
+        return time.monotonic() < self._block_until
 
     def arm(self, armed: bool) -> None:
         self.armed = armed
-        self._moved = 0
-        self._last_pt = None
+        if not armed:
+            self._block_until = 0.0
 
     def start(self) -> None:
         if sys.platform != "win32":
@@ -84,7 +106,6 @@ class Hooks:
 
         WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
         WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
-        WM_MOUSEMOVE = 0x0200
         CLICKS = {0x0201, 0x0204, 0x0207, 0x020A, 0x020B, 0x020E}
         LLKHF_INJECTED, LLMHF_INJECTED = 0x10, 0x01
         VK_ESCAPE = 0x1B
@@ -94,8 +115,6 @@ class Hooks:
         MOD_NOREPEAT = 0x4000
 
         self._thread_id = kernel32.GetCurrentThreadId()
-        self._moved = 0
-        self._last_pt = None
 
         def fire(cb, *args):
             threading.Thread(target=cb, args=args, daemon=True).start()
@@ -115,19 +134,15 @@ class Hooks:
 
         @HOOKPROC
         def mouse_proc(n_code, w_param, l_param):
-            if n_code == 0 and self.armed and self.takeover_enabled:
+            if n_code == 0:
                 m = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
                 if not (m.flags & LLMHF_INJECTED):
-                    if w_param in CLICKS:
+                    if self.mouse_blocked:
+                        if w_param in CLICKS:
+                            self._clicked_while_blocked = True
+                        return 1  # swallow: the agent is using the pointer this instant
+                    if self.armed and self.takeover_enabled and w_param in CLICKS:
                         fire(self.on_user_input, "mouse")
-                    elif w_param == WM_MOUSEMOVE:
-                        pt = (m.pt.x, m.pt.y)
-                        if self._last_pt is not None:
-                            self._moved += abs(pt[0] - self._last_pt[0]) + abs(pt[1] - self._last_pt[1])
-                        self._last_pt = pt
-                        if self._moved > TAKEOVER_PIXELS:
-                            self._moved = 0
-                            fire(self.on_user_input, "mouse")
             return user32.CallNextHookEx(None, n_code, w_param, l_param)
 
         hmod = kernel32.GetModuleHandleW(None)

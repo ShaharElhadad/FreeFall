@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -57,6 +58,47 @@ class Executor:
         self._next_shape = 1
         # Files the user attached to the conversation, in order ("attachment 1" = first).
         self.attachments: list[str] = []
+        # "Two mice": after each pointer action the cursor goes back to where the
+        # user left it; the agent's pointer is drawn on screen (on_point). During
+        # the action the user's physical mouse is held off (block_user_mouse).
+        self.return_cursor = True
+        self.block_user_mouse: Callable[[bool], None] = lambda on: None
+        self._home: Optional[tuple[int, int]] = None  # the user's cursor position
+        self._agent_at: Optional[tuple[int, int]] = None  # where the agent left the cursor
+        self._held = False  # the agent holds a mouse button between actions
+
+    @contextmanager
+    def _pointer(self, *points, keep_cursor: bool = False):
+        """Run a mouse action: through our windows, with the user's mouse held
+        off, and the cursor returned to the user afterwards (unless the agent
+        still needs it there: hovering or a held button)."""
+        d = self.driver
+        cur = d.cursor_pos()
+        if self._home is None or cur != self._agent_at:
+            self._home = cur  # the cursor is where the user put it
+        self.block_user_mouse(True)
+        try:
+            with winutil.pass_clicks_through(self.own_windows(), *points):
+                yield
+        finally:
+            if self.return_cursor and not keep_cursor and not self._held and self._home is not None:
+                time.sleep(0.03)  # let the app take the click at the agent's position first
+                d.move(*self._home)
+                self._home = self._agent_at = None
+            else:
+                self._agent_at = d.cursor_pos()
+            self.block_user_mouse(False)
+
+    def release_pointer(self) -> None:
+        """End of a task: give the cursor back if the agent still had it."""
+        if self._home is not None and self.return_cursor and not self._held:
+            try:
+                if self.driver.cursor_pos() == self._agent_at:
+                    self.driver.move(*self._home)
+            except Exception:
+                pass
+        self._home = self._agent_at = None
+        self._held = False
 
     # -- screenshots ---------------------------------------------------------
 
@@ -160,7 +202,11 @@ class Executor:
         if k in ("click", "double_click", "triple_click", "move", "mouse_down", "mouse_up", "scroll"):
             px, py = self._point(a)
             self.on_point(px, py, k)
-            with winutil.pass_clicks_through(self.own_windows(), px, py):
+            if k == "mouse_down":
+                self._held = True
+            elif k == "mouse_up":
+                self._held = False
+            with self._pointer((px, py), keep_cursor=k in ("move", "mouse_down")):
                 if a.has_point:
                     d.move(px, py)
                     if k != "move":
@@ -205,7 +251,7 @@ class Executor:
                     d.button("left", False)
                 self.on_point(*pts[-1], "drop")
 
-            with winutil.pass_clicks_through(self.own_windows(), *pts[0]):
+            with self._pointer(pts[0], pts[-1]):
                 self._with_mods(a.modifiers, do_drag)
             return ActionResult(True)
 
@@ -349,13 +395,15 @@ class Executor:
             return ActionResult(False, "Nothing to draw.")
         self.on_point(*screen_strokes[0][0], "draw")
         drawn = 0
-        with winutil.pass_clicks_through(self.own_windows(), *screen_strokes[0][0]):
+        ends = [st[0] for st in screen_strokes] + [st[-1] for st in screen_strokes]
+        with self._pointer(*ends):
             for m in a.modifiers:
                 d.key(m, True)
             try:
                 for stroke in screen_strokes:
                     if self.should_abort():
                         break
+                    self.block_user_mouse(True)  # renew the hold for long drawings
                     d.move(*stroke[0])
                     time.sleep(0.012)
                     d.button("left", True)
@@ -413,7 +461,7 @@ class Executor:
                 self.on_point(px, py, "click")
                 button = "right" if a.element_action == "right_click" else "left"
                 count = 2 if a.element_action == "double_click" else 1
-                with winutil.pass_clicks_through(self.own_windows(), px, py):
+                with self._pointer((px, py)):
                     self.driver.move(px, py)
                     time.sleep(0.015)
                     self.driver.click(button, count)

@@ -66,13 +66,16 @@ class Settings:
 
     # Control & safety
     hotkey_summon: str = "ctrl+alt+space"
-    pause_on_user_input: bool = True
+    pause_on_user_input: bool = True  # a physical click or keypress pauses the agent
+    return_cursor: bool = True  # give the mouse back to the user after each agent action
     confirm_sensitive_actions: bool = True
     blocked_apps: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
     max_steps: int = 0  # 0 = no limit
 
     # Privacy
     keep_action_log: bool = True  # text-only log; screenshots and audio are never written
+
+    check_updates: bool = True  # look for a newer version at startup
 
     settings_version: int = 2
 
@@ -104,7 +107,8 @@ class Settings:
 
 
 def get_api_key(provider: str) -> str | None:
-    env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}[provider]
+    env = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY",
+           "github": "GITHUB_TOKEN"}[provider]
     if os.environ.get(env):
         return os.environ[env]
     try:

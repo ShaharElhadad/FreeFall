@@ -266,6 +266,7 @@ class Session:
                 self.executor.driver.release_all()
             except Exception:
                 pass
+            self.executor.release_pointer()
             self._last_activity = time.time()
             self.task_ended = time.perf_counter()
 

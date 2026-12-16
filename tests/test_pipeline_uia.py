@@ -181,8 +181,9 @@ def test_executor_element_actions(executor):
     assert "UI elements in Notepad (notepad.exe)" in listing and '"Send"' in listing
     r = executor.run(custom_tool_to_action("element_action", {"element": 2, "action": "click"}))
     assert r.ok and "Send" in r.text
-    moves = [e for e in executor.driver.events if e[0] == "move"]
-    assert moves[-1][1:] == (1250, 720)  # the element's exact centre, no rounding through the screenshot
+    ev = executor.driver.events
+    at_press = ev[ev.index(("button", "left", True)) - 1]
+    assert at_press[1:] == (1250, 720)  # the element's exact centre, no rounding through the screenshot
     r = executor.run(custom_tool_to_action("element_action", {"element": 1, "action": "set_value", "value": "x@y.z"}))
     assert r.ok and executor.inspector.acts == [(1, "set_value", "x@y.z")]
     r = executor.run(custom_tool_to_action("element_action", {"element": 3, "action": "set_value", "value": "pw"}))

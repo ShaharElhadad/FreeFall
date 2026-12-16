@@ -58,8 +58,7 @@ class ScreenGlow(QWidget):
     def showEvent(self, e):
         super().showEvent(e)
         hwnd = int(self.winId())
-        winutil.exclude_from_capture(hwnd)
-        winutil.set_click_through(hwnd, True)
+        winutil.set_click_through(hwnd, True)  # (left out of the agent's screenshots per grab, not always)
 
     def _show(self):
         if not self.isVisible():
@@ -89,7 +88,12 @@ class ScreenGlow(QWidget):
 
     def _tick(self) -> None:
         self._t += 0.016
-        if self._cursor and time.monotonic() - self._cursor[2] > CURSOR_HOLD + 0.4:
+        if self._cursor and self.state in GLOW_STATES:
+            # While the agent works, its pointer stays where it last acted
+            # (the real cursor has gone back to the user).
+            x, y, _t0, label = self._cursor
+            self._cursor = (x, y, time.monotonic() - CURSOR_HOLD * 0.5, label)
+        elif self._cursor and time.monotonic() - self._cursor[2] > CURSOR_HOLD + 0.4:
             self._cursor = None
         if self.state not in GLOW_STATES and self._cursor is None:
             self._timer.stop()

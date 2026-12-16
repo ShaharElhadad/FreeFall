@@ -233,3 +233,111 @@ def test_own_window_hidden_from_agent_capture_only(translucent):
     finally:
         w.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("translucent", [True, False])
+def test_click_goes_through_our_bar_and_cursor_returns(translucent):
+    """The agent clicks a button that sits under one of our windows: the click
+    must reach the button (not our window), and the user's cursor comes back."""
+    import threading
+    import time
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+
+    from freefall import winutil
+    from freefall.actions import Action
+    from freefall.executor import Executor
+    from freefall.screen import ScreenCapturer
+    from freefall.speed import get_speed
+    from freefall.winput import WindowsInputDriver
+
+    winutil.set_dpi_awareness()
+    app = QApplication.instance() or QApplication([])
+    clicks = {"button": 0, "bar": 0}
+
+    target = QPushButton("Target")
+    # On top of everything else on the desktop (a background process cannot
+    # bring a new window to the front), but under our bar, shown after it.
+    target.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint)
+    target.setGeometry(200, 200, 300, 120)
+    target.clicked.connect(lambda: clicks.__setitem__("button", clicks["button"] + 1))
+
+    class Bar(QWidget):
+        def mousePressEvent(self, e):
+            clicks["bar"] += 1
+
+        def paintEvent(self, _):
+            from PySide6.QtGui import QColor, QPainter
+
+            QPainter(self).fillRect(self.rect(), QColor(40, 40, 40, 230))
+
+    bar = Bar()
+    bar.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+    if translucent:
+        bar.setAttribute(Qt.WA_TranslucentBackground)
+    target.show()
+    bar.show()
+    for _ in range(20):
+        app.processEvents()
+        time.sleep(0.02)
+    tl, tt, tr_, tb = winutil.window_rect(int(target.winId()))
+    cx, cy = (tl + tr_) // 2, (tt + tb) // 2
+    bar.hide()
+    app.processEvents()
+    assert winutil.own_window_at(cx, cy, [int(target.winId())]), "the target must be the window at that point"
+    bar.show()
+    bar.raise_()
+    app.processEvents()
+    # cover the button's centre with the bar (physical pixels -> Qt logical)
+    dpr = bar.devicePixelRatioF() or 1.0
+    bar.setGeometry(int((tl + 20) / dpr), int((tt + 10) / dpr), int((tr_ - tl - 40) / dpr), int((tb - tt - 20) / dpr))
+    for _ in range(20):
+        app.processEvents()
+        time.sleep(0.02)
+    bar_hwnd = int(bar.winId())
+    assert winutil.own_window_at(cx, cy, [bar_hwnd]) == bar_hwnd, "the bar should cover the button"
+
+    drv = WindowsInputDriver()
+    ex = Executor(drv, ScreenCapturer(1, exclude=lambda: [bar_hwnd]), own_windows=lambda: [bar_hwnd])
+    ex.speed = get_speed("fast")
+    ex.screenshot()
+    mx, my = ex.geometry.to_model(cx, cy)
+    home = (40, 40)
+    drv.move(*home)
+    done = threading.Event()
+    result = {}
+
+    def act():
+        result["r"] = ex.run(Action("click", mx, my))
+        done.set()
+
+    try:
+        threading.Thread(target=act).start()
+        t0 = time.time()
+        while not done.is_set() or time.time() - t0 < 0.5:
+            app.processEvents()
+            time.sleep(0.01)
+            if time.time() - t0 > 10:
+                break
+        import ctypes
+
+        ex = ctypes.windll.user32.GetWindowLongW(bar_hwnd, -20)
+        print(f"clicks {clicks}, cursor {drv.cursor_pos()}, translucent={translucent}, exstyle {ex:#x}, "
+              f"at point now: {winutil.own_window_at(cx, cy, [bar_hwnd, int(target.winId())])}, bar {bar_hwnd}")
+        assert result["r"].ok
+        assert clicks["button"] == 1 and clicks["bar"] == 0
+        assert drv.cursor_pos() == home, "the user's cursor must come back"
+        assert not ex & 0x20, "the bar must not stay click-through"
+        # (the click activated the target, which the test made topmost too, so it may now be
+        # above the bar; a normal app window never is. Close it to check the bar itself.)
+        target.hide()
+        for _ in range(10):
+            app.processEvents()
+            time.sleep(0.02)
+        assert winutil.own_window_at(cx, cy, [bar_hwnd]) == bar_hwnd, "the bar must take clicks again afterwards"
+        assert bar.isVisible()
+    finally:
+        bar.close()
+        target.close()
+        app.processEvents()

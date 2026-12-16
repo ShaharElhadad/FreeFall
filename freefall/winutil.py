@@ -140,6 +140,55 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
             ex &= ~WS_EX_TRANSPARENT
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex)
 
+    user32.SetLayeredWindowAttributes.argtypes = (wintypes.HWND, wintypes.DWORD, wintypes.BYTE, wintypes.DWORD)
+    user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, wintypes.UINT)
+    LWA_ALPHA = 0x2
+    SWP_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x0020  # NOSIZE | NOMOVE | NOACTIVATE | FRAMECHANGED
+    HWND_TOPMOST, HWND_NOTOPMOST, HWND_BOTTOM = -1, -2, 1
+
+    def make_input_transparent(hwnds: list[int]) -> list[tuple[int, int]]:
+        """Let mouse input fall through these windows. Returns what to restore."""
+        changed = []
+        for h in hwnds:
+            ex = user32.GetWindowLongW(h, GWL_EXSTYLE)
+            # Only layered (translucent) windows, like the bar and the glow, become
+            # click-through by style; an opaque window that is in the way is sent
+            # behind for the moment instead (see pass_clicks_through).
+            if not ex & WS_EX_LAYERED or ex & WS_EX_TRANSPARENT:
+                continue
+            user32.SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT)
+            user32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_FLAGS | 0x0004)  # + NOZORDER: apply the style now
+            changed.append((h, ex))
+        return changed
+
+    def restore_input(changed: list[tuple[int, int]]) -> None:
+        for h, ex in changed:
+            user32.SetWindowLongW(h, GWL_EXSTYLE, ex)
+            user32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_FLAGS | 0x0004)
+
+    def own_window_at(x: int, y: int, hwnds: list[int]) -> int:
+        """Which of our windows would receive a click at (x, y), if any."""
+        h = user32.WindowFromPoint(wintypes.POINT(x, y))
+        if not h:
+            return 0
+        root = user32.GetAncestor(h, 2) or h  # GA_ROOT
+        for own in hwnds:
+            if own and int(root) == int(own):
+                return own
+        return 0
+
+    def send_to_back(hwnd: int) -> bool:
+        user32.SetWindowPos(hwnd, wintypes.HWND(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_FLAGS)
+        return bool(user32.SetWindowPos(hwnd, wintypes.HWND(HWND_BOTTOM), 0, 0, 0, 0, SWP_FLAGS))
+
+    def bring_to_top(hwnd: int) -> None:
+        user32.SetWindowPos(hwnd, wintypes.HWND(HWND_TOPMOST), 0, 0, 0, 0, SWP_FLAGS)
+
     def set_no_activate(hwnd: int, enabled: bool) -> None:
         ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
         ex = (ex | WS_EX_NOACTIVATE) if enabled else (ex & ~WS_EX_NOACTIVATE)
@@ -196,6 +245,21 @@ else:
     def set_no_activate(hwnd: int, enabled: bool) -> None:
         pass
 
+    def make_input_transparent(hwnds: list[int]) -> list[tuple[int, int]]:
+        return []
+
+    def restore_input(changed: list[tuple[int, int]]) -> None:
+        pass
+
+    def own_window_at(x: int, y: int, hwnds: list[int]) -> int:
+        return 0
+
+    def send_to_back(hwnd: int) -> bool:
+        return False
+
+    def bring_to_top(hwnd: int) -> None:
+        pass
+
     def window_rect(hwnd: int):
         return None
 
@@ -204,20 +268,26 @@ else:
 
 
 @contextmanager
-def pass_clicks_through(hwnds: list[int], x: int, y: int):
-    """If (x, y) lands on one of our own windows, let the click fall through
-    to the app underneath for the duration of the action."""
-    touched = []
-    for h in hwnds:
-        r = window_rect(h) if h else None
-        if r and r[0] <= x < r[2] and r[1] <= y < r[3]:
-            set_click_through(h, True)
-            touched.append(h)
+def pass_clicks_through(hwnds: list[int], *points):
+    """For the whole action, mouse input goes through our windows to the app
+    underneath. `points` (x, y) are where the action will press; if one still
+    lands on our window (some windows ignore the transparent style), that
+    window is moved behind the others for the moment of the action."""
+    pts = [p for p in points if p is not None]
+    if len(pts) == 2 and all(isinstance(v, (int, float)) for v in pts):
+        pts = [tuple(pts)]  # called as (hwnds, x, y)
+    changed = make_input_transparent([h for h in hwnds if h and is_visible(h)])
+    lowered: list[int] = []
     try:
+        for x, y in pts:
+            h = own_window_at(int(x), int(y), hwnds)
+            if h and h not in lowered and send_to_back(h):
+                lowered.append(h)
         yield
     finally:
-        for h in touched:
-            set_click_through(h, False)
+        restore_input(changed)
+        for h in lowered:
+            bring_to_top(h)
 
 
 @contextmanager
