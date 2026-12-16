@@ -1,5 +1,5 @@
 # PyInstaller spec: `pyinstaller packaging/freefall.spec --noconfirm`
-# Produces dist/Freefall/Freefall.exe (a windowed app; no console).
+# Produces dist/FreeFall/FreeFall.exe (a windowed app; no console).
 import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -25,9 +25,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Freefall",
+    name="FreeFall",
     console=False,
     uac_admin=False,
     icon=os.path.join(ROOT, "packaging", "freefall.ico"),
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="Freefall")
+coll = COLLECT(exe, a.binaries, a.datas, name="FreeFall")

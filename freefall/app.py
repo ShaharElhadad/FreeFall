@@ -158,7 +158,7 @@ class Controller(QObject):
 
     def _tray(self) -> None:
         self.tray = QSystemTrayIcon(app_icon(), self)
-        self.tray.setToolTip(f"Freefall · {self.settings.hotkey_summon}")
+        self.tray.setToolTip(f"FreeFall · {self.settings.hotkey_summon}")
         menu = QMenu()
         menu.setLayoutDirection(strings.direction())
         menu.addAction(QAction(tr("tray.open"), menu, triggered=self.show))
@@ -198,7 +198,7 @@ class Controller(QObject):
 
     def _report_hook_error(self) -> None:
         if self.hooks.error:
-            self.tray.showMessage("Freefall", self.hooks.error, QSystemTrayIcon.Warning)
+            self.tray.showMessage("FreeFall", self.hooks.error, QSystemTrayIcon.Warning)
 
     # ----------------------------------------------------------- onboarding
 
@@ -419,7 +419,7 @@ class Controller(QObject):
         elif key == "speed":
             self.overlay.speed.set_speed(s.speed)
         elif key == "ui_language":
-            self.tray.showMessage("Freefall", "השפה תתעדכן אחרי הפעלה מחדש / Restart to apply the language.",
+            self.tray.showMessage("FreeFall", "השפה תתעדכן אחרי הפעלה מחדש / Restart to apply the language.",
                                   QSystemTrayIcon.Information, 4000)
         if key in BACKEND_KEYS:
             # backend-affecting changes start a fresh conversation
@@ -555,7 +555,7 @@ class Controller(QObject):
         from . import updater
 
         self.session.stop()
-        updater.install(path)  # the installer closes Freefall, updates it and starts it again
+        updater.install(path)  # the installer closes FreeFall, updates it and starts it again
         QTimer.singleShot(300, self.quit)
 
     def _update_source(self, repo: str) -> None:
@@ -610,7 +610,7 @@ def setup_ui(app: QApplication, settings: Settings) -> None:
 def run() -> int:
     winutil.set_dpi_awareness()
     app = QApplication(sys.argv)
-    app.setApplicationName("Freefall")
+    app.setApplicationName("FreeFall")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(app_icon())
     settings = Settings.load()

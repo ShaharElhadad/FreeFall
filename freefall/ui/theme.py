@@ -1,6 +1,6 @@
 """Colour tokens, fonts and light/dark switching.
 
-Token names and values mirror the "Freefall / Color" variable collection in
+Token names and values mirror the "FreeFall / Color" variable collection in
 the Figma design file (Light and Dark modes).
 """
 

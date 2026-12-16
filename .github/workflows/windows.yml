@@ -31,13 +31,13 @@ jobs:
       - name: Stamp the build number
         run: python packaging/stamp_build.py
 
-      - name: Build Freefall.exe
+      - name: Build FreeFall.exe
         run: pyinstaller packaging/freefall.spec --noconfirm
 
       - name: Smoke-test the executable
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\Freefall\Freefall.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          $p = Start-Process -FilePath dist\FreeFall\FreeFall.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Build the installer and the portable zip
@@ -50,7 +50,7 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc "/DAppVersion=$v" packaging\freefall.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Compress-Archive -Path dist\Freefall -DestinationPath dist\Freefall-portable.zip -Force
+          Compress-Archive -Path dist\FreeFall -DestinationPath dist\Freefall-portable.zip -Force
           python packaging/stamp_build.py dist\version.json
           Get-Item dist\Freefall-Setup.exe, dist\Freefall-portable.zip | Format-Table Name, Length
 
@@ -79,7 +79,7 @@ jobs:
         run: |
           $v = "${{ steps.package.outputs.version }}"
           $branch = "${{ github.ref_name }}"
-          $notes = "Freefall $v, built from $branch at ${{ github.sha }}.`n`nInstall: download Freefall-Setup.exe and run it (no administrator rights needed). Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway.`n`nPortable: unzip Freefall-portable.zip and run Freefall.exe."
+          $notes = "FreeFall $v, built from $branch at ${{ github.sha }}.`n`nInstall: download Freefall-Setup.exe and run it (no administrator rights needed). Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway.`n`nPortable: unzip Freefall-portable.zip and run FreeFall.exe."
           gh release delete latest --yes --cleanup-tag 2>$null
           $global:LASTEXITCODE = 0
-          gh release create latest dist\Freefall-Setup.exe dist\Freefall-portable.zip dist\version.json --target "${{ github.sha }}" --title "Freefall $v" --notes "$notes" --latest
+          gh release create latest dist\Freefall-Setup.exe dist\Freefall-portable.zip dist\version.json --target "${{ github.sha }}" --title "FreeFall $v" --notes "$notes" --latest

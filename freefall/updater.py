@@ -1,8 +1,8 @@
 """Updates: check GitHub for a newer build and install it.
 
-* Installed app (Freefall.exe): the "latest" GitHub release carries
+* Installed app (FreeFall.exe): the "latest" GitHub release carries
   version.json (version, build number, commit) and Freefall-Setup.exe. A newer
-  build is downloaded and its installer run silently; it closes Freefall,
+  build is downloaded and its installer run silently; it closes FreeFall,
   updates it in place and starts it again.
 * Running from a git checkout: `git pull` (with the user's own git login).
 
@@ -25,7 +25,7 @@ import httpx
 from . import __version__
 from ._build import BUILD, COMMIT
 
-REPO = "ShaharElhadad/skydive-windows"
+REPO = "ShaharElhadad/FreeFall"
 API = "https://api.github.com"
 SETUP_ASSET = "Freefall-Setup.exe"
 VERSION_ASSET = "version.json"
@@ -56,7 +56,7 @@ def is_frozen() -> bool:
 
 
 def source_dir() -> Optional[str]:
-    """The git checkout Freefall runs from, if any."""
+    """The git checkout FreeFall runs from, if any."""
     here = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     return here if os.path.isdir(os.path.join(here, ".git")) else None
 
@@ -96,7 +96,7 @@ def check(token: Optional[str] = None, transport=None, current_build: int = BUIL
 
 def download(info: UpdateInfo, token: Optional[str] = None, transport=None,
              progress: Callable[[float], None] = lambda f: None, folder: Optional[str] = None) -> str:
-    folder = folder or os.path.join(tempfile.gettempdir(), "Freefall-update")
+    folder = folder or os.path.join(tempfile.gettempdir(), "FreeFall-update")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, f"Freefall-Setup-{info.build}.exe")
     with _client(token, transport) as c:
@@ -118,7 +118,7 @@ def download(info: UpdateInfo, token: Optional[str] = None, transport=None,
 
 
 def install(setup_path: str) -> None:
-    """Start the installer silently; it closes Freefall, updates it and restarts it."""
+    """Start the installer silently; it closes FreeFall, updates it and restarts it."""
     flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([setup_path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                      close_fds=True, creationflags=flags if sys.platform == "win32" else 0)

@@ -1,4 +1,4 @@
-"""The floating command bar and its state cards (Figma: Freefall / Command bar)."""
+"""The floating command bar and its state cards (Figma: FreeFall / Command bar)."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ class Overlay(QWidget):
 
     def __init__(self, speed: str = "default"):
         super().__init__(None)
-        self.setWindowTitle("Freefall")
+        self.setWindowTitle("FreeFall")
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -132,7 +132,7 @@ class Overlay(QWidget):
         cap.addWidget(self.orb)
         col = QVBoxLayout()
         col.setSpacing(0)
-        self.title = Label("Freefall", 12, QFont.Medium, "secondary")
+        self.title = Label("FreeFall", 12, QFont.Medium, "secondary")
         self.input = QLineEdit()
         self.input.setFont(font(15))
         self.input.setFrame(False)
@@ -287,7 +287,7 @@ class Overlay(QWidget):
             img = QApplication.clipboard().image()
             if img.isNull():
                 return False
-            folder = os.path.join(tempfile.gettempdir(), "Freefall-attachments")
+            folder = os.path.join(tempfile.gettempdir(), "FreeFall-attachments")
             os.makedirs(folder, exist_ok=True)
             path = os.path.join(folder, time.strftime("pasted-%Y%m%d-%H%M%S.png"))
             if img.save(path, "PNG"):
@@ -425,7 +425,7 @@ class Overlay(QWidget):
         working = state in ("thinking", "acting", "paused", "confirming")
         self.stop.setEnabled(working)
         self.stop.update()
-        title = tr("title." + state) if state != "idle" else "Freefall"
+        title = tr("title." + state) if state != "idle" else "FreeFall"
         if state == "acting" and self._steps:
             title = f"{tr('title.acting')} · {len(self._steps)}"
         self.title.setText(title)

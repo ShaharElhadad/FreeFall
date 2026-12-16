@@ -1,6 +1,6 @@
 """Global hotkey and low-level input hooks (Windows).
 
-* A registered hotkey (default ctrl+alt+space) summons Freefall from anywhere.
+* A registered hotkey (default ctrl+alt+space) summons FreeFall from anywhere.
 * While the agent is working ("armed"):
     - a physical Escape press stops it immediately;
     - a physical click or keypress pauses it, so the user can take over.
@@ -8,7 +8,7 @@
 * During each of the agent's mouse actions (a few milliseconds, or one
   drawing) the user's physical mouse is held off, so the two never fight
   over the cursor; a click made then counts as taking over.
-  Input that Freefall injects itself is ignored: Windows flags it as injected.
+  Input that FreeFall injects itself is ignored: Windows flags it as injected.
 """
 
 from __future__ import annotations

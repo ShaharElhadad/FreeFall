@@ -303,7 +303,7 @@ def custom_tool_to_action(name: str, inp: dict) -> Action:
 
 def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
     parts = [
-        f"You are Freefall, an assistant that operates the user's {os_name} computer for them "
+        f"You are FreeFall, an assistant that operates the user's {os_name} computer for them "
         "in real time. The user speaks or types a request; you look at the screen and use "
         "the computer tools to click, type, scroll and press keys until it is done. The "
         "user watches you work and can interrupt at any moment with a correction.",
@@ -350,7 +350,7 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         "exactly what is blocking. Before you report that you are done, look at the result "
         "and make sure it matches what was asked.",
         "",
-        "Freefall's own bar and the coloured border around the screen are not in your "
+        "FreeFall's own bar and the coloured border around the screen are not in your "
         "screenshots and never block your clicks. Never minimize, move or close them.",
         "",
         "Windows specifics: the shortcut modifier is ctrl (never cmd). Key names: enter, "
@@ -473,7 +473,7 @@ class Backend(ABC):
         """The model's in-flight turn was abandoned; add the user's correction."""
 
     def add_note(self, text: str) -> None:
-        """Add a note from Freefall itself (not the user) before the next step."""
+        """Add a note from FreeFall itself (not the user) before the next step."""
         self.add_interruption(text)
 
     def add_files(self, files: list, first_index: int = 1) -> None:

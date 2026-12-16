@@ -1,4 +1,4 @@
-"""User settings, stored as JSON in %APPDATA%\\Freefall (or ~/.config/freefall)."""
+"""User settings, stored as JSON in %APPDATA%\\FreeFall (or ~/.config/freefall)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-APP_NAME = "Freefall"
-KEYRING_SERVICE = "Freefall"
+APP_NAME = "Freefall"  # settings folder; kept so existing settings stay
+KEYRING_SERVICE = "Freefall"  # saved API keys; kept so they stay
 
 
 def app_dir() -> Path:

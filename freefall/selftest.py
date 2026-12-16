@@ -1,6 +1,6 @@
 """`freefall --selftest`: checks capture, input and UI Automation locally, without any AI call.
 
-Results go to stdout and to `%APPDATA%\\Freefall\\selftest.txt`, so they can be
+Results go to stdout and to `%APPDATA%\\FreeFall\\selftest.txt`, so they can be
 read from the windowed exe (which has no console) and from the tray menu.
 """
 
@@ -46,7 +46,7 @@ def check_ui_automation(timeout: float = 20.0,
                         targets: Optional[Callable[[], list[tuple[str, int]]]] = None,
                         make: Optional[Callable] = None) -> list[Check]:
     """Read the accessibility tree of a real window on a worker thread (as the
-    app does). A failure is a warning, not an error: Freefall then works from
+    app does). A failure is a warning, not an error: FreeFall then works from
     screenshots alone, just with less precise clicks on small controls."""
     from . import uia
 

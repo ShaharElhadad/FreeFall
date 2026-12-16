@@ -145,7 +145,7 @@ class Onboarding(QWidget):
     def __init__(self, settings: Settings, mic_level_source: Optional[Callable[[Callable[[float], None]], None]] = None):
         super().__init__(None)
         self.s = settings
-        self.setWindowTitle("Freefall")
+        self.setWindowTitle("FreeFall")
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setLayoutDirection(direction())
@@ -320,7 +320,7 @@ class Onboarding(QWidget):
         self.chips_row.addStretch(1)
 
     def _add_blocked(self):
-        name, ok = QInputDialog.getText(self, "Freefall", tr("ob.safe.add_prompt"))
+        name, ok = QInputDialog.getText(self, "FreeFall", tr("ob.safe.add_prompt"))
         if ok and name.strip():
             n = name.strip().lower()
             if not n.endswith(".exe"):

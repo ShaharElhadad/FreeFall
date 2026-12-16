@@ -1,4 +1,4 @@
-; Inno Setup script: builds dist\Freefall-Setup.exe from dist\Freefall (PyInstaller output).
+; Inno Setup script: builds dist\Freefall-Setup.exe from dist\FreeFall (PyInstaller output).
 ; iscc /DAppVersion=0.3.0 packaging\freefall.iss
 
 #ifndef AppVersion
@@ -7,12 +7,12 @@
 
 [Setup]
 AppId={{6C1F0E5A-3B4D-4E8A-9C2F-F2EEFA11F0A1}
-AppName=Freefall
+AppName=FreeFall
 AppVersion={#AppVersion}
-AppVerName=Freefall {#AppVersion}
-AppPublisher=Freefall
-DefaultDirName={autopf}\Freefall
-DefaultGroupName=Freefall
+AppVerName=FreeFall {#AppVersion}
+AppPublisher=FreeFall
+DefaultDirName={autopf}\FreeFall
+DefaultGroupName=FreeFall
 DisableProgramGroupPage=yes
 ; Installs for the current user: no administrator rights needed.
 PrivilegesRequired=lowest
@@ -20,7 +20,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
 OutputBaseFilename=Freefall-Setup
 SetupIconFile=freefall.ico
-UninstallDisplayIcon={app}\Freefall.exe
+UninstallDisplayIcon={app}\FreeFall.exe
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -34,17 +34,17 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "startup"; Description: "Start Freefall when I sign in to Windows"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "startup"; Description: "Start FreeFall when I sign in to Windows"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\Freefall\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\FreeFall\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Freefall"; Filename: "{app}\Freefall.exe"
-Name: "{autodesktop}\Freefall"; Filename: "{app}\Freefall.exe"; Tasks: desktopicon
-Name: "{userstartup}\Freefall"; Filename: "{app}\Freefall.exe"; Tasks: startup
+Name: "{autoprograms}\FreeFall"; Filename: "{app}\FreeFall.exe"
+Name: "{autodesktop}\FreeFall"; Filename: "{app}\FreeFall.exe"; Tasks: desktopicon
+Name: "{userstartup}\FreeFall"; Filename: "{app}\FreeFall.exe"; Tasks: startup
 
 [Run]
-Filename: "{app}\Freefall.exe"; Description: "{cm:LaunchProgram,Freefall}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\FreeFall.exe"; Description: "{cm:LaunchProgram,FreeFall}"; Flags: nowait postinstall skipifsilent
 ; After an in-app update (silent install), start the new version again.
-Filename: "{app}\Freefall.exe"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\FreeFall.exe"; Flags: nowait; Check: WizardSilent

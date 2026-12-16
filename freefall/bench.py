@@ -8,10 +8,10 @@ A benchmark window shows these tasks, one at a time:
   table   - sort a table by price, highest first, and enter the column total
   windows - copy codes from a second window into the main one
 
-Everything happens inside Freefall's own window, so results are reproducible
+Everything happens inside FreeFall's own window, so results are reproducible
 and need nothing but an API key. Each run reports wall time, steps, model time,
 time to first token, execution time, tokens, and an accuracy score, and saves
-a JSON report under %APPDATA%\\Freefall\\benchmarks.
+a JSON report under %APPDATA%\\FreeFall\\benchmarks.
 
 `--scripted` replaces the model with a perfect scripted player. It needs no API
 key; CI uses it to check the harness and the input layer on real Windows.
@@ -63,36 +63,36 @@ from .winput import default_driver
 TASKS = ("draw", "type", "click", "form", "table", "windows")
 
 PARAGRAPH = (
-    "Freefall benchmark, line one: the quick brown fox checks 42 boxes.\n"
+    "FreeFall benchmark, line one: the quick brown fox checks 42 boxes.\n"
     "שורה שנייה: בדיקת הקלדה בעברית, עם מספרים 2026 וסימני פיסוק!"
 )
 
 PROMPTS = {
     "draw": (
-        "In the 'Freefall Benchmark' window, copy the black drawing shown in the left square "
+        "In the 'FreeFall Benchmark' window, copy the black drawing shown in the left square "
         "into the empty white square on the right, as accurately as you can: same shapes, same "
         "size and the same position within the square. Draw with the mouse. Reply 'done' when finished."
     ),
     "type": (
-        "In the 'Freefall Benchmark' window, enter the text shown above the text box into the "
+        "In the 'FreeFall Benchmark' window, enter the text shown above the text box into the "
         "text box, exactly as written (two lines). Reply 'done' when finished."
     ),
     "click": (
-        "In the 'Freefall Benchmark' window, click the numbered circles in order from 1 to 8, "
+        "In the 'FreeFall Benchmark' window, click the numbered circles in order from 1 to 8, "
         "once each. Reply 'done' when finished."
     ),
     "form": (
-        "In the 'Freefall Benchmark' window, fill in the registration form with the details shown "
+        "In the 'FreeFall Benchmark' window, fill in the registration form with the details shown "
         "in the 'Customer details' card, exactly as written, then click Submit. Reply 'done' when finished."
     ),
     "table": (
-        "In the 'Freefall Benchmark' window, sort the table by Price from highest to lowest, then "
+        "In the 'FreeFall Benchmark' window, sort the table by Price from highest to lowest, then "
         "type the sum of the Qty column into the 'Total quantity' field and press Enter. "
         "Reply 'done' when finished."
     ),
     "windows": (
-        "Copy the five codes shown in the 'Freefall Codes' window into the text box in the "
-        "'Freefall Benchmark' window, one per line in the same order, then click Done. "
+        "Copy the five codes shown in the 'FreeFall Codes' window into the text box in the "
+        "'FreeFall Benchmark' window, one per line in the same order, then click Done. "
         "Reply 'done' when finished."
     ),
 }
@@ -444,7 +444,7 @@ class TablePage(QWidget):
 class CodesWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Freefall Codes")
+        self.setWindowTitle("FreeFall Codes")
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("Codes to copy:"))
         self.view = QPlainTextEdit("\n".join(window_codes()))
@@ -458,7 +458,7 @@ class WindowsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Codes from the 'Freefall Codes' window, one per line:"))
+        lay.addWidget(QLabel("Codes from the 'FreeFall Codes' window, one per line:"))
         self.box = QPlainTextEdit()
         self.box.setStyleSheet("font-size: 18px; border: 2px solid #0a84ff;")
         self.box.setAccessibleName("Codes box")
@@ -487,7 +487,7 @@ class WindowsPage(QWidget):
 class BenchWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Freefall Benchmark")
+        self.setWindowTitle("FreeFall Benchmark")
         self.setStyleSheet("QWidget { background: #ffffff; color: #1c1c1e; } QLabel#title { font-size: 20px; font-weight: 600; }")
         lay = QVBoxLayout(self)
         self.title = QLabel("")
@@ -551,7 +551,7 @@ class BenchWindow(QWidget):
             "click": "Click the circles in order, 1 to 8.",
             "form": "Fill in the form with the customer details, then click Submit.",
             "table": "Sort by Price, highest first, then enter the total quantity and press Enter.",
-            "windows": "Copy the codes from the 'Freefall Codes' window into the box below, then click Done.",
+            "windows": "Copy the codes from the 'FreeFall Codes' window into the box below, then click Done.",
         }[task])
 
     def _arrange(self, two_windows: bool) -> None:

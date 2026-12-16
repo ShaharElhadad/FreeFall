@@ -154,7 +154,7 @@ class Executor:
         fg = self.foreground()
         if fg.process and fg.process in self.blocked:
             raise ActionBlocked(
-                f"The user has blocked Freefall from operating {fg.process}. "
+                f"The user has blocked FreeFall from operating {fg.process}. "
                 "Do not interact with this app; tell the user to do this part themselves."
             )
 

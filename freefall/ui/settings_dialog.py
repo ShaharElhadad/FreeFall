@@ -267,7 +267,7 @@ class SettingsWindow(QWidget):
         self.auto_upd = Toggle(s.check_updates)
         self.auto_upd.toggled.connect(lambda v: self._set("check_updates", v))
         section("about", tr("st.about"), [
-            row("Freefall", Label(tr("st.version", v=current_label()), 13, role="secondary")),
+            row("FreeFall", Label(tr("st.version", v=current_label()), 13, role="secondary")),
             row(tr("upd.check"), upd_btn),
             row(tr("upd.auto"), self.auto_upd),
             row(tr("upd.token"), gh_box, tr("upd.token_desc")),
