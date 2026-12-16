@@ -46,7 +46,9 @@ class Controller(QObject):
         self.overlay = Overlay(settings.speed)
         self.glow = ScreenGlow()
         self.glow.stay_below(self.overlay)
-        self.capturer = ScreenCapturer(settings.monitor)
+        self.capturer = ScreenCapturer(settings.monitor, exclude=self._capture_hidden)
+        # Our windows, left out of the agent's screenshots (only for the moment of each grab).
+        self._capture_hwnds: list[int] = [int(self.glow.winId()), int(self.overlay.winId())]
         self.log = ActionLog(settings.keep_action_log)
         self.executor = Executor(
             default_driver(),
@@ -108,6 +110,14 @@ class Controller(QObject):
 
     def _own_windows(self) -> list[int]:
         return list(self._own_hwnds)
+
+    def _capture_hidden(self) -> list[int]:
+        return list(self._capture_hwnds)
+
+    def _hide_from_agent(self, widget) -> None:
+        hwnd = int(widget.winId())
+        if hwnd not in self._capture_hwnds:
+            self._capture_hwnds.append(hwnd)
 
     def _connect(self) -> None:
         b, o = self.bridge, self.overlay
@@ -191,6 +201,7 @@ class Controller(QObject):
         self._onboarding.adjustSize()
         self._onboarding.move(screen.center() - self._onboarding.rect().center())
         self._onboarding.show()
+        self._hide_from_agent(self._onboarding)
         if self.settings.voice_enabled:
             self._set_voice(True)  # drives the mic test
 
@@ -217,7 +228,6 @@ class Controller(QObject):
         hwnd = int(self.overlay.winId())
         if hwnd not in self._own_hwnds:
             self._own_hwnds.append(hwnd)
-            winutil.exclude_from_capture(hwnd)
         if focus:
             winutil.set_no_activate(hwnd, False)
             self.overlay.focus_input()
@@ -250,8 +260,11 @@ class Controller(QObject):
             self.overlay.show_user(text)
 
     def _on_typed(self, text: str) -> None:
+        files = self.overlay.take_files()
+        if files and not text:
+            text = tr("files.only")
         self._give_focus_back()
-        self.session.submit(text)
+        self.session.submit(text, files)
 
     def _on_heard(self, text: str) -> None:
         if not self.overlay.isVisible():
@@ -260,7 +273,7 @@ class Controller(QObject):
             return
         if not self.session.busy:
             self.overlay.show_listening(text)
-        self.session.submit(text)
+        self.session.submit(text, self.overlay.take_files())
 
     def _on_user_input(self, kind: str) -> None:
         if self.settings.pause_on_user_input:
@@ -373,6 +386,7 @@ class Controller(QObject):
         self._settings_win = SettingsWindow(self.settings, monitors)
         self._settings_win.changed.connect(self._apply_setting)
         self._settings_win.show()
+        self._hide_from_agent(self._settings_win)
 
     def _apply_setting(self, s: Settings, key: str) -> None:
         self.settings = s

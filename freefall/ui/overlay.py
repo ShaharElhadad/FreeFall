@@ -141,6 +141,10 @@ class Overlay(QWidget):
         col.addWidget(self.title)
         col.addWidget(self.input)
         cap.addLayout(col, 1)
+        self.attach = RoundButton("clip", 44, 18)
+        self.attach.setToolTip(tr("tip.attach"))
+        self.attach.clicked.connect(self._pick_files)
+        cap.addWidget(self.attach)
         self.speed = SpeedChip(speed)
         self.speed.setToolTip(tr("tip.speed"))
         self.speed.clicked.connect(self._speed_menu)
@@ -160,6 +164,17 @@ class Overlay(QWidget):
         bar.addWidget(self.capsule)
         bar.addWidget(self.fab)
         root.addLayout(bar)
+
+        # ---------------- attached files ----------------
+        self.files: list[str] = []
+        self.files_row = QWidget()
+        self.files_lay = QHBoxLayout(self.files_row)
+        self.files_lay.setContentsMargins(12, 0, 12, 0)
+        self.files_lay.setSpacing(6)
+        root.addWidget(self.files_row)
+        self.files_row.hide()
+        self.setAcceptDrops(True)
+        self.input.installEventFilter(self)
 
         # ---------------- card ----------------
         self.card = Surface("card", 28)
@@ -198,9 +213,105 @@ class Overlay(QWidget):
 
     def _submit(self):
         text = self.input.text().strip()
-        if text:
+        if text or self.files:
             self.input.clear()
             self.submitted.emit(text)
+
+    # ------------------------------------------------------------ files
+
+    def add_files(self, paths: list[str]) -> None:
+        import os
+
+        for p in paths:
+            if p and os.path.isfile(p) and p not in self.files:
+                self.files.append(p)
+        self._render_files()
+
+    def take_files(self) -> list[str]:
+        files, self.files = self.files, []
+        self._render_files()
+        return files
+
+    def _remove_file(self, path: str) -> None:
+        if path in self.files:
+            self.files.remove(path)
+        self._render_files()
+
+    def _render_files(self) -> None:
+        import os
+
+        while self.files_lay.count():
+            it = self.files_lay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().setParent(None)
+        for p in self.files[:6]:
+            name = os.path.basename(p)
+            chip = PillButton("✕  " + (name if len(name) <= 28 else name[:25] + "…"), False, 30)
+            chip.setFont(font(12, QFont.Medium))
+            chip.setToolTip(p)
+            chip.clicked.connect(lambda _=False, path=p: self._remove_file(path))
+            self.files_lay.addWidget(chip)
+        if len(self.files) > 6:
+            self.files_lay.addWidget(Chip(f"+{len(self.files) - 6}", "control"))
+        self.files_lay.addStretch(1)
+        self.files_row.setVisible(bool(self.files))
+        self.adjustSize()
+        self.update()
+
+    def _pick_files(self):
+        from PySide6.QtWidgets import QFileDialog
+
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("tip.attach"))
+        if paths:
+            self.add_files(paths)
+            self.focus_input()
+
+    def _paste_clipboard_files(self) -> bool:
+        """Ctrl+V with an image or copied files on the clipboard attaches them."""
+        from PySide6.QtWidgets import QApplication
+
+        md = QApplication.clipboard().mimeData()
+        if md is None:
+            return False
+        if md.hasUrls():
+            paths = [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
+            if paths:
+                self.add_files(paths)
+                return True
+        if md.hasImage() and not md.hasText():
+            import os
+            import tempfile
+            import time
+
+            img = QApplication.clipboard().image()
+            if img.isNull():
+                return False
+            folder = os.path.join(tempfile.gettempdir(), "Freefall-attachments")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, time.strftime("pasted-%Y%m%d-%H%M%S.png"))
+            if img.save(path, "PNG"):
+                self.add_files([path])
+                return True
+        return False
+
+    def eventFilter(self, obj, e):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtGui import QKeySequence
+
+        if obj is self.input and e.type() == QEvent.KeyPress and e.matches(QKeySequence.Paste):
+            if self._paste_clipboard_files():
+                return True
+        return super().eventFilter(obj, e)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.add_files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+        e.acceptProposedAction()
+        self.focus_input()
 
     def _speed_menu(self):
         m = QMenu(self)

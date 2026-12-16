@@ -158,3 +158,78 @@ def test_uia_reads_and_fills_a_form_in_another_process():
     finally:
         if child.poll() is None:
             child.kill()
+
+
+def _red_share(img, rect):
+    """Fraction of pure-red pixels inside `rect` (left, top, right, bottom) of a PIL image."""
+    crop = img.crop(rect).convert("RGB")
+    px = list(crop.getdata())
+    red = sum(1 for r, g, b in px if r > 200 and g < 60 and b < 60)
+    return red / max(len(px), 1)
+
+
+@pytest.mark.parametrize("translucent", [False, True])
+def test_own_window_hidden_from_agent_capture_only(translucent):
+    """Our windows vanish from the agent's grab, without being hidden, and stay
+    visible to every other capture (the user's own screenshots)."""
+    import threading
+    import time
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QPainter
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from freefall import winutil
+    from freefall.screen import ScreenCapturer
+
+    winutil.set_dpi_awareness()
+    app = QApplication.instance() or QApplication([])
+
+    class Red(QWidget):
+        def paintEvent(self, _):
+            QPainter(self).fillRect(self.rect(), QColor(255, 0, 0))
+
+    w = Red()
+    w.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+    if translucent:  # like the real bar: a layered window
+        w.setAttribute(Qt.WA_TranslucentBackground)
+    w.setGeometry(100, 100, 300, 200)
+    w.show()
+    for _ in range(30):
+        app.processEvents()
+        time.sleep(0.02)
+    hwnd = int(w.winId())
+    l, t, r, b = winutil.window_rect(hwnd)
+    box = (l + 20, t + 20, r - 20, b - 20)
+    try:
+        plain = ScreenCapturer(1)
+        agent = ScreenCapturer(1, exclude=lambda: [hwnd])
+        mon = plain.monitor_rect()
+        box = (box[0] - mon.left, box[1] - mon.top, box[2] - mon.left, box[3] - mon.top)
+
+        img, _ = plain.grab()
+        assert _red_share(img, box) > 0.9, "the window should be visible to normal captures"
+
+        out = {}
+
+        def grab_on_worker():  # the agent captures on its worker thread
+            t0 = time.perf_counter()
+            out["img"], _ = agent.grab()
+            out["ms"] = (time.perf_counter() - t0) * 1000
+
+        th = threading.Thread(target=grab_on_worker)
+        th.start()
+        while th.is_alive():
+            app.processEvents()
+            time.sleep(0.005)
+        share = _red_share(out["img"], box)
+        print(f"agent grab {out['ms']:.0f} ms, red share {share:.2f}, translucent={translucent}")
+        assert share < 0.05, "our window must not appear in the agent's screenshot"
+        assert winutil.display_affinity(hwnd) == 0, "exclusion must be lifted after the grab"
+        assert w.isVisible()
+
+        img, _ = plain.grab()
+        assert _red_share(img, box) > 0.9, "the user's screenshots must still show it"
+    finally:
+        w.close()
+        app.processEvents()

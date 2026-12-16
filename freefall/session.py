@@ -32,7 +32,7 @@ from .executor import ActionBlocked, Executor
 from .speed import SpeedProfile, get_speed
 
 IDLE_RESET_SECONDS = 15 * 60
-OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list"}
+OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list", "trace"}
 
 
 class State(str, Enum):
@@ -87,7 +87,7 @@ class Session:
         *,
         speed_name: Callable[[], str] = lambda: "default",
         attach_screenshots: bool = True,
-        max_steps: int = 200,
+        max_steps: int = 0,  # 0 = no limit: work until done, stopped or interrupted
         log: Optional[ActionLog] = None,
         pipeline: bool = True,
         foreground: Callable[[], winutil.ForegroundInfo] = winutil.foreground,
@@ -113,6 +113,7 @@ class Session:
         self._confirm_event = threading.Event()
         self._confirm_answer = False
         self._redirects: list[str] = []
+        self._files: list[str] = []  # attached with the newest request, not yet sent
         self._last_activity = 0.0
         self.state = State.IDLE
         self._precise_left = 0
@@ -129,13 +130,18 @@ class Session:
     def busy(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, files: Optional[list[str]] = None) -> None:
         text = text.strip()
-        if not text:
+        files = [f for f in (files or []) if f]
+        if not text and not files:
             return
+        if not text:
+            text = "(See the attached files.)"
         with self._lock:
             self.events.user(text)
-            self.log.write("user", text=text)
+            self.log.write("user", text=text, files=len(files))
+            if files:
+                self._files.extend(files)
             if not self.busy:
                 self._start(text)
                 return
@@ -189,6 +195,9 @@ class Session:
         with self._lock:
             if self.backend is not None:
                 self.backend.reset()
+            self.executor.attachments = []
+            self.executor.shapes = {}
+            self._files = []
             self.log.new_conversation()
             self._set_state(State.IDLE)
 
@@ -223,6 +232,8 @@ class Session:
             self.backend = self._backend_factory()
         elif time.time() - self._last_activity > IDLE_RESET_SECONDS:
             self.backend.reset()
+            self.executor.attachments = []
+            self.executor.shapes = {}
             self.log.new_conversation()
         self._thread = threading.Thread(target=self._run_safe, args=(text,), name="freefall-agent", daemon=True)
         self._thread.start()
@@ -278,8 +289,10 @@ class Session:
         if self._unreported:
             note = self._flush_unreported() + "\n" + note
         backend.add_user_message(text, frame, note=note)
+        self._send_files(backend)
 
         steps = 0
+        drops = 0  # consecutive turns lost to a dropped connection
         pending: list[ToolCall] = []
         while True:
             if self._stop.is_set():
@@ -292,6 +305,7 @@ class Session:
                 if self._unreported:
                     redirect = self._flush_unreported() + " " + redirect
                 backend.add_interruption(redirect)
+            self._send_files(backend)
 
             speed = get_speed(self.speed_name())  # speed can change mid-task
             self.executor.speed = speed
@@ -315,6 +329,19 @@ class Session:
                 if self._stop.is_set():
                     break
                 continue  # the correction is picked up at the top of the loop
+            if result.error and result.retryable and drops < 5:
+                drops += 1
+                done = batch.executed_descriptions()
+                self.log.write("retry", message=result.error, done=done)
+                self.events.note(result.error)
+                note = "[The connection dropped in the middle of your last turn."
+                if done:
+                    note += " These actions had already run: " + "; ".join(done) + "."
+                backend.add_note(note + " Look at the screen and continue the task.]")
+                if self._stop.wait(min(2 * drops, 10)):
+                    break
+                continue
+            drops = 0
             if result.error:
                 self.events.error(result.error)
                 self.log.write("error", message=result.error)
@@ -337,7 +364,7 @@ class Session:
                 return
 
             steps += 1
-            if steps > self.max_steps and not batch.results:
+            if self.max_steps and steps > self.max_steps and not batch.results:
                 pending = result.calls
                 self.events.error(f"Stopped after {self.max_steps} steps.")
                 break
@@ -362,7 +389,7 @@ class Session:
             self.stats.append(stat)
             self.log.write("timing", **stat)
             backend.add_results(results, self._take_redirects())
-            if steps >= self.max_steps:
+            if self.max_steps and steps >= self.max_steps:
                 self.events.error(f"Stopped after {self.max_steps} steps.")
                 break
 
@@ -373,6 +400,19 @@ class Session:
                 [self._skipped(c, NOT_EXECUTED_STOPPED) for c in pending], None
             )
         self._set_state(State.IDLE, "Stopped")
+
+    def _send_files(self, backend: Backend) -> None:
+        """Read newly attached files and add them to the conversation."""
+        with self._lock:
+            paths, self._files = self._files, []
+        if not paths:
+            return
+        from .attachments import load_all
+
+        first = len(self.executor.attachments) + 1
+        files = load_all(paths)
+        self.executor.attachments.extend(a.path for a in files)
+        backend.add_files(files, first)
 
     def _flush_unreported(self) -> str:
         done = "; ".join(self._unreported)
@@ -495,7 +535,7 @@ class _Batch:
                 break
             if action.kind not in OBSERVE_ONLY:
                 self.acted = True
-            if action.kind in ("path", "zoom"):
+            if action.kind in ("path", "zoom", "shape"):
                 self.detail = True
             if r.frame is not None:
                 res.frame = r.frame

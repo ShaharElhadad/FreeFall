@@ -217,9 +217,11 @@ class SettingsWindow(QWidget):
         self.pipeline = Toggle(s.pipeline_actions)
         self.pipeline.toggled.connect(lambda v: self._set("pipeline_actions", v))
         self.max_steps = QSpinBox()
-        self.max_steps.setRange(10, 2000)
+        self.max_steps.setRange(0, 5000)
+        self.max_steps.setSingleStep(50)
+        self.max_steps.setSpecialValueText(tr("st.no_limit"))  # shown for 0
         self.max_steps.setValue(s.max_steps)
-        self.max_steps.setFixedSize(100, 38)
+        self.max_steps.setFixedSize(130, 38)
         self.max_steps.valueChanged.connect(lambda v: self._set("max_steps", v))
         self.monitor = Select([(i, m) for i, m in enumerate(monitors, start=1)] or [(1, "1")], s.monitor, 220)
         self.monitor.currentIndexChanged.connect(lambda _i: self._set("monitor", self.monitor.value()))

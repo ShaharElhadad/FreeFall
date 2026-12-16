@@ -69,10 +69,12 @@ class Settings:
     pause_on_user_input: bool = True
     confirm_sensitive_actions: bool = True
     blocked_apps: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
-    max_steps: int = 200
+    max_steps: int = 0  # 0 = no limit
 
     # Privacy
     keep_action_log: bool = True  # text-only log; screenshots and audio are never written
+
+    settings_version: int = 2
 
     @classmethod
     def path(cls) -> Path:
@@ -85,6 +87,11 @@ class Settings:
         except (OSError, ValueError):
             return cls()
         known = {f.name for f in fields(cls)}
+        if raw.get("settings_version", 1) < 2:
+            # v2: tasks run until done; the old 200-step default no longer applies.
+            if raw.get("max_steps") == 200:
+                raw["max_steps"] = 0
+            raw["settings_version"] = 2
         return cls(**{k: v for k, v in raw.items() if k in known})
 
     def save(self) -> None:

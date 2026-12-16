@@ -17,10 +17,19 @@ from .base import (
     Backend,
     CallResult,
     StepResult,
+    TRANSIENT_STATUS,
     StreamCallbacks,
     ToolCall,
     custom_tool_to_action,
+    wait_before_retry,
 )
+
+# Long tasks: only the newest screenshots stay in the conversation. Older ones
+# become a short text, removed a few at a time so the prompt cache survives.
+KEEP_IMAGES = 4
+PRUNE_SLACK = 4
+KEEP_RECENT_TURNS = 12  # when the context is full anyway, keep this many recent steps
+REMOVED_IMAGE = "[earlier screenshot removed to save space]"
 
 BETA_THINKING_UPDATES = "thinking-display-updates-2026-08-18"
 BETA_FALLBACK = "server-side-fallback-2026-07-01"
@@ -148,11 +157,65 @@ class AnthropicBackend(Backend):
         # batch, which saves a round trip per step. Turned off if rejected.
         self.allows_images_in_action_results = True
         self.last_usage = None
+        self._pinned: set[int] = set()  # id() of image/document blocks the user attached
+        self._emitted = False  # a call of the current attempt was already handed to the session
 
     # -- conversation state --------------------------------------------------
 
     def reset(self) -> None:
         self.messages = []
+        self._pinned = set()
+
+    # -- keeping long tasks inside the context window --------------------------
+
+    def _screenshot_slots(self) -> list[tuple[list, dict]]:
+        """(containing list, block) for every screenshot image, oldest first."""
+        out: list[tuple[list, dict]] = []
+        for m in self.messages:
+            if m["role"] != "user" or not isinstance(m["content"], list):
+                continue
+            for blk in m["content"]:
+                if not isinstance(blk, dict):
+                    continue
+                if blk.get("type") == "image" and id(blk) not in self._pinned:
+                    out.append((m["content"], blk))
+                elif blk.get("type") == "tool_result" and isinstance(blk.get("content"), list):
+                    out.extend((blk["content"], c) for c in blk["content"]
+                               if isinstance(c, dict) and c.get("type") == "image")
+        return out
+
+    def prune_images(self, keep: int = KEEP_IMAGES) -> int:
+        slots = self._screenshot_slots()
+        old = slots[:-keep] if keep > 0 else slots
+        for lst, blk in old:
+            for i, x in enumerate(lst):
+                if x is blk:
+                    lst[i] = {"type": "text", "text": REMOVED_IMAGE}
+                    break
+        return len(old)
+
+    def _maybe_prune(self) -> None:
+        if len(self._screenshot_slots()) > KEEP_IMAGES + PRUNE_SLACK:
+            self.prune_images(KEEP_IMAGES)
+
+    def drop_old_turns(self, keep_turns: int = KEEP_RECENT_TURNS) -> bool:
+        """Remove the oldest (assistant, user) step pairs after the first request."""
+        pairs = (len(self.messages) - 1) // 2
+        drop = pairs - keep_turns
+        if drop <= 0:
+            return False
+        del self.messages[1:1 + 2 * drop]
+        first = self.messages[0]
+        if isinstance(first["content"], list):
+            first["content"] = list(first["content"]) + [
+                {"type": "text", "text": "[Some earlier steps of this task were removed to save space.]"}]
+        return True
+
+    def _shrink_for(self, err: Exception) -> bool:
+        msg = str(err).lower()
+        if not ("too long" in msg or "too many tokens" in msg or "context" in msg and "exceed" in msg):
+            return False
+        return bool(self.prune_images(1)) or self.drop_old_turns()
 
     def _append_user_blocks(self, blocks: list[dict]) -> None:
         if self.messages and self.messages[-1]["role"] == "user":
@@ -173,6 +236,27 @@ class AnthropicBackend(Backend):
 
     def add_interruption(self, user_text: str) -> None:
         self._append_user_blocks([{"type": "text", "text": f"[Live correction from the user] {user_text}"}])
+
+    def add_note(self, text: str) -> None:
+        self._append_user_blocks([{"type": "text", "text": text}])
+
+    def add_files(self, files: list, first_index: int = 1) -> None:
+        from ..attachments import summary, text_block
+
+        if not files:
+            return
+        blocks: list[dict] = [{"type": "text", "text": summary(files, first_index)}]
+        for a in files:
+            if a.kind == "image":
+                blk = {"type": "image", "source": {"type": "base64", "media_type": a.media_type, "data": a.b64}}
+                self._pinned.add(id(blk))  # never pruned like screenshots
+                blocks.append(blk)
+            elif a.kind == "pdf":
+                blocks.append({"type": "document", "title": a.name,
+                               "source": {"type": "base64", "media_type": "application/pdf", "data": a.b64}})
+            elif a.kind == "text":
+                blocks.append({"type": "text", "text": text_block(a)})
+        self._append_user_blocks(blocks)
 
     def add_results(self, results: list[CallResult], user_text: Optional[str]) -> None:
         blocks: list[dict] = []
@@ -263,33 +347,43 @@ class AnthropicBackend(Backend):
     def step(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
         import anthropic
 
-        for _attempt in range(4):
+        fixes = transient = 0
+        while True:
+            self._emitted = False
+            self._maybe_prune()
             try:
                 return self._step_once(speed, cancel, cb)
-            except anthropic.BadRequestError as e:
-                if not self._disable_feature_for(e):
-                    return StepResult([], "", error=f"The request was rejected: {e.message}")
-            except anthropic.PermissionDeniedError as e:
-                if not self._disable_feature_for(e):
-                    return StepResult([], "", error=f"Permission denied: {e.message}")
-            except anthropic.RateLimitError as e:
-                if speed.fast_mode and self._fast_ok:
-                    self._fast_ok = False  # fast mode has its own, smaller rate limit
-                    continue
-                return StepResult([], "", error=f"Rate limited: {e.message}")
             except anthropic.AuthenticationError:
                 return StepResult([], "", error="Claude API key missing or invalid. Open Settings to add one.")
+            except (anthropic.BadRequestError, anthropic.PermissionDeniedError) as e:
+                fixes += 1
+                if fixes <= 6 and (self._shrink_for(e) or self._disable_feature_for(e)):
+                    continue
+                return StepResult([], "", error=f"The request was rejected: {e.message}")
             except anthropic.APIStatusError as e:
-                return StepResult([], "", error=f"Claude API error {e.status_code}: {e.message}")
-            except anthropic.APIConnectionError as e:
+                if e.status_code == 429 and speed.fast_mode and self._fast_ok:
+                    self._fast_ok = False  # fast mode has its own, smaller rate limit
+                    continue
+                if e.status_code not in TRANSIENT_STATUS:
+                    return StepResult([], "", error=f"Claude API error {e.status_code}: {e.message}")
+                reason = "Claude is busy" if e.status_code in (429, 529) else f"Claude error {e.status_code}"
+            except anthropic.APIError as e:  # connection drops, errors inside the stream
                 if cancel.is_set():
                     return StepResult([], "", cancelled=True)
-                return StepResult([], "", error=f"Connection problem: {e}")
-            except Exception as e:  # stream closed by abort()
+                reason = f"Connection problem ({type(e).__name__})"
+            except Exception:  # stream closed by abort()
                 if cancel.is_set():
                     return StepResult([], "", cancelled=True)
                 raise
-        return StepResult([], "", error="The request kept failing.")
+            if cancel.is_set():
+                return StepResult([], "", cancelled=True)
+            if self._emitted:  # part of the turn already ran: the session reports it, then asks again
+                return StepResult([], "", error=reason, retryable=True)
+            if transient >= 10:
+                return StepResult([], "", error=f"{reason}. Tried for several minutes; please try again later.")
+            if not wait_before_retry(transient, cancel, cb, reason):
+                return StepResult([], "", cancelled=True)
+            transient += 1
 
     def _step_once(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
         cancelled = False
@@ -314,6 +408,7 @@ class AnthropicBackend(Backend):
                     elif et == "content_block_stop" and cb.on_call is not None:
                         block = getattr(event, "content_block", None)
                         if getattr(block, "type", None) == "tool_use":
+                            self._emitted = True
                             cb.on_call(self._block_to_call(block))
                 if cancelled or cancel.is_set():
                     return StepResult([], "", cancelled=True)

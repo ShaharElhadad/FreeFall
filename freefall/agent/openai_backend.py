@@ -18,9 +18,11 @@ from .base import (
     Backend,
     CallResult,
     StepResult,
+    TRANSIENT_STATUS,
     StreamCallbacks,
     ToolCall,
     custom_tool_to_action,
+    wait_before_retry,
 )
 
 SCROLL_PIXELS_PER_CLICK = 100
@@ -109,6 +111,7 @@ class OpenAIBackend(Backend):
         self._reasoning_ok = True
         self._kinds: dict[str, str] = {}
         self._stream = None
+        self._emitted = False
 
     def reset(self) -> None:
         self.prev_id = None
@@ -126,6 +129,24 @@ class OpenAIBackend(Backend):
 
     def add_interruption(self, user_text: str) -> None:
         self.pending.append(self._user_msg(f"[Live correction from the user] {user_text}"))
+
+    def add_note(self, text: str) -> None:
+        self.pending.append(self._user_msg(text))
+
+    def add_files(self, files: list, first_index: int = 1) -> None:
+        from ..attachments import summary, text_block
+
+        if not files:
+            return
+        content: list[dict] = [{"type": "input_text", "text": summary(files, first_index)}]
+        for a in files:
+            if a.kind == "image":
+                content.append({"type": "input_image", "image_url": a.data_url})
+            elif a.kind == "pdf":
+                content.append({"type": "input_file", "filename": a.name, "file_data": a.data_url})
+            elif a.kind == "text":
+                content.append({"type": "input_text", "text": text_block(a)})
+        self.pending.append({"role": "user", "content": content})
 
     def add_results(self, results: list[CallResult], user_text: Optional[str]) -> None:
         notes: list[str] = []
@@ -162,33 +183,52 @@ class OpenAIBackend(Backend):
     def step(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
         import openai
 
-        for _attempt in range(3):
+        fixes = transient = 0
+        while True:
+            self._emitted = False
             try:
-                return self._step_once(speed, cancel, cb)
+                result = self._step_once(speed, cancel, cb)
+            except openai.AuthenticationError:
+                return StepResult([], "", error="OpenAI API key missing or invalid. Open Settings to add one.")
             except openai.BadRequestError as e:
                 msg = str(e).lower()
-                if self._reasoning_ok and "reasoning" in msg:
+                fixes += 1
+                if fixes <= 4 and self._reasoning_ok and "reasoning" in msg:
                     if self._reasoning_effort_override is None and "effort" in msg:
                         self._reasoning_effort_override = "low"
                     else:
                         self._reasoning_ok = False
                     continue
                 return StepResult([], "", error=f"The request was rejected: {e.message}")
-            except openai.AuthenticationError:
-                return StepResult([], "", error="OpenAI API key missing or invalid. Open Settings to add one.")
-            except openai.RateLimitError as e:
-                return StepResult([], "", error=f"Rate limited: {e.message}")
             except openai.APIStatusError as e:
-                return StepResult([], "", error=f"OpenAI API error {e.status_code}: {e.message}")
-            except openai.APIConnectionError as e:
+                if e.status_code not in TRANSIENT_STATUS:
+                    return StepResult([], "", error=f"OpenAI API error {e.status_code}: {e.message}")
+                result = StepResult([], "", error=f"OpenAI is busy ({e.status_code})")
+            except openai.APIError as e:
                 if cancel.is_set():
                     return StepResult([], "", cancelled=True)
-                return StepResult([], "", error=f"Connection problem: {e}")
+                result = StepResult([], "", error=f"Connection problem ({type(e).__name__})")
             except Exception:
                 if cancel.is_set():
                     return StepResult([], "", cancelled=True)
                 raise
-        return StepResult([], "", error="The request kept failing.")
+            if not result.error or not result.retryable and not self._transient_text(result.error):
+                return result
+            if cancel.is_set():
+                return StepResult([], "", cancelled=True)
+            if self._emitted:
+                return StepResult([], "", error=result.error, retryable=True)
+            if transient >= 10:
+                return StepResult([], "", error=f"{result.error}. Tried for several minutes; please try again later.")
+            if not wait_before_retry(transient, cancel, cb, result.error):
+                return StepResult([], "", cancelled=True)
+            transient += 1
+
+    @staticmethod
+    def _transient_text(error: str) -> bool:
+        e = error.lower()
+        return any(w in e for w in ("busy", "connection", "overloaded", "server_error", "server error",
+                                    "rate limit", "timeout", "temporarily", "stream error", "no response"))
 
     def _step_once(self, speed: SpeedProfile, cancel: threading.Event, cb: StreamCallbacks) -> StepResult:
         kw: dict = dict(
@@ -227,6 +267,7 @@ class OpenAIBackend(Backend):
                 elif et == "response.output_item.done" and cb.on_call is not None:
                     call = self._item_to_call(_get(event, "item"))
                     if call is not None:
+                        self._emitted = True
                         cb.on_call(call)
                 elif et == "response.completed":
                     response = _get(event, "response")

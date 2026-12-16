@@ -41,9 +41,11 @@ def encode(img: Image.Image, quality: int) -> bytes:
 class ScreenCapturer:
     """Grabs one monitor with mss. `grab_fn` can be injected for tests."""
 
-    def __init__(self, monitor_index: int = 1, grab_fn=None):
+    def __init__(self, monitor_index: int = 1, grab_fn=None, exclude=None):
         self.monitor_index = monitor_index
         self._grab_fn = grab_fn
+        # Our own windows (bar, glow): kept out of every grab, see winutil.hidden_from_capture.
+        self.exclude = exclude or (lambda: [])
         self._local = threading.local()  # mss handles are per-thread
 
     # -- raw capture ---------------------------------------------------------
@@ -74,9 +76,12 @@ class ScreenCapturer:
             box = (rect.left - mon.left, rect.top - mon.top, rect.right - mon.left, rect.bottom - mon.top)
             return img.crop(box), rect
         rect = rect or self.monitor_rect()
-        shot = self._mss().grab(
-            {"left": rect.left, "top": rect.top, "width": rect.width, "height": rect.height}
-        )
+        from . import winutil
+
+        with winutil.hidden_from_capture(self.exclude()):
+            shot = self._mss().grab(
+                {"left": rect.left, "top": rect.top, "width": rect.width, "height": rect.height}
+            )
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
         return img, rect
 

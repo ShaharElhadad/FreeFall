@@ -134,12 +134,58 @@ ELEMENT_TOOL_SCHEMA = {
     "additionalProperties": False,
 }
 
+TRACE_TOOL_NAME = "trace_shape"
+TRACE_TOOL_DESCRIPTION = (
+    "Trace the outline of a picture into a shape that draw_shape can reproduce exactly: "
+    "a logo, icon, signature or drawing that is visible on screen, or an image file "
+    "(an attached file, or any PNG/JPG/SVG path on disk). On screen, give the region "
+    "[x0, y0, x1, y1] in screenshot coordinates around the picture with a little "
+    "background margin; trace before you switch away from the window that shows it. "
+    "Whatever stands out from the background becomes closed outline strokes. Returns a "
+    "shape id and its width/height ratio. detail: low, medium (default) or high."
+)
+TRACE_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "region": {"type": "array", "items": {"type": "number"},
+                   "description": "[x0, y0, x1, y1] on the latest screenshot. Omit when tracing a file."},
+        "file": {"type": "string", "description": "\"attachment 1\" for a file the user attached, or a full path."},
+        "detail": {"type": "string", "enum": ["low", "medium", "high"]},
+    },
+    "additionalProperties": False,
+}
+
+DRAW_SHAPE_TOOL_NAME = "draw_shape"
+DRAW_SHAPE_TOOL_DESCRIPTION = (
+    "Draw a whole shape with the mouse, scaled into a box: either a shape id from "
+    "trace_shape, or SVG you write yourself (an <svg> document with a viewBox, or bare "
+    "path data). For well-known logos, icons, letters and geometric figures, write "
+    "accurate SVG; it is far more precise than placing points by hand. Every path, circle, "
+    "ellipse, rect, line, polyline and polygon is drawn as an outline stroke. Select the "
+    "app's pen / freehand tool first (in Excalidraw press p). box = [x0, y0, x1, y1] in "
+    "screenshot coordinates; proportions are kept unless keep_aspect is false."
+)
+DRAW_SHAPE_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "shape": {"type": "integer", "description": "Shape id from trace_shape."},
+        "svg": {"type": "string", "description": "SVG document or path data, when not using a traced shape."},
+        "box": {"type": "array", "items": {"type": "number"}, "description": "[x0, y0, x1, y1] target on the screenshot."},
+        "keep_aspect": {"type": "boolean"},
+        "hold": {"type": "string", "description": "Optional modifier keys to hold while drawing."},
+    },
+    "required": ["box"],
+    "additionalProperties": False,
+}
+
 # Custom tools that perform screen actions: (description, schema)
 ACTION_TOOLS = {
     DRAW_TOOL_NAME: (DRAW_TOOL_DESCRIPTION, DRAW_TOOL_SCHEMA),
     PASTE_TOOL_NAME: (PASTE_TOOL_DESCRIPTION, PASTE_TOOL_SCHEMA),
     UI_LIST_TOOL_NAME: (UI_LIST_TOOL_DESCRIPTION, UI_LIST_TOOL_SCHEMA),
     ELEMENT_TOOL_NAME: (ELEMENT_TOOL_DESCRIPTION, ELEMENT_TOOL_SCHEMA),
+    TRACE_TOOL_NAME: (TRACE_TOOL_DESCRIPTION, TRACE_TOOL_SCHEMA),
+    DRAW_SHAPE_TOOL_NAME: (DRAW_SHAPE_TOOL_DESCRIPTION, DRAW_SHAPE_TOOL_SCHEMA),
 }
 
 MAX_PATH_POINTS = 5000
@@ -153,8 +199,52 @@ def _finite(v) -> float:
     return f
 
 
+def _box(v, what: str) -> tuple[float, float, float, float]:
+    if not (isinstance(v, (list, tuple)) and len(v) == 4):
+        raise ValueError(f"{what} must be [x0, y0, x1, y1]")
+    x0, y0, x1, y1 = (_finite(n) for n in v)
+    if abs(x1 - x0) < 2 or abs(y1 - y0) < 2:
+        raise ValueError(f"{what} is too small")
+    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+
+def _hold(inp: dict) -> list[str]:
+    hold = inp.get("hold") or ""
+    if not hold:
+        return []
+    from ..actions import KeyParseError, parse_combo
+
+    try:
+        mods, _key = parse_combo(hold)
+    except KeyParseError as e:
+        raise ValueError(f"hold: {e}") from None
+    return mods
+
+
 def custom_tool_to_action(name: str, inp: dict) -> Action:
-    """Validate a draw_path / paste_text call and turn it into an Action."""
+    """Validate a custom tool call and turn it into an Action."""
+    if name == TRACE_TOOL_NAME:
+        region, file = inp.get("region"), inp.get("file")
+        if (region is None) == (not file):
+            raise ValueError("give either region (on screen) or file")
+        detail = inp.get("detail") or "medium"
+        if detail not in ("low", "medium", "high"):
+            raise ValueError("detail must be low, medium or high")
+        if file is not None and not isinstance(file, str):
+            raise ValueError("file must be a string")
+        return Action("trace", region=_box(region, "region") if region is not None else None,
+                      file=file or None, detail=detail)
+    if name == DRAW_SHAPE_TOOL_NAME:
+        shape, svg = inp.get("shape"), inp.get("svg")
+        if (shape is None) == (not svg):
+            raise ValueError("give either shape (an id from trace_shape) or svg")
+        if shape is not None and (isinstance(shape, bool) or not isinstance(shape, (int, float)) or int(shape) != shape):
+            raise ValueError("shape must be an integer id")
+        if svg is not None and not isinstance(svg, str):
+            raise ValueError("svg must be a string")
+        return Action("shape", shape_id=int(shape) if shape is not None else None, svg=svg or None,
+                      box=_box(inp.get("box"), "box"), keep_aspect=bool(inp.get("keep_aspect", True)),
+                      modifiers=_hold(inp))
     if name == PASTE_TOOL_NAME:
         text = inp.get("text")
         if not isinstance(text, str) or text == "":
@@ -238,13 +328,30 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         f"instantly. Use {UI_LIST_TOOL_NAME} with a query to find something not listed. Fall "
         "back to pixel coordinates for canvases, custom-drawn UI or missing elements.",
         f"- Use {PASTE_TOOL_NAME} instead of typing anything longer than a short phrase.",
-        f"- For drawing, sketching or copying a picture: zoom into the source to read its "
-        f"exact geometry, plan the strokes in screenshot coordinates, draw them with "
-        f"{DRAW_TOOL_NAME} (many strokes per call), then zoom into your result, compare "
-        "it with the source and fix differences. When the app has shape tools (rectangle, "
-        "ellipse, line, arrow), use them for clean geometric parts and draw_path for the rest. "
+        "- Drawing a logo, icon or picture: first pick the app's pen / freehand tool. If the "
+        f"picture is on screen or in an attached file, copy it exactly: {TRACE_TOOL_NAME} on it, "
+        f"then {DRAW_SHAPE_TOOL_NAME} with the shape id and a target box with the same "
+        "proportions. If it is a well-known logo or icon you only know from memory, write "
+        f"its SVG carefully (correct geometry, viewBox) and draw it with {DRAW_SHAPE_TOOL_NAME}. "
+        f"Use {DRAW_TOOL_NAME} for simple free strokes and fixes. When the app has shape tools "
+        "(rectangle, ellipse, line, arrow), they are best for clean geometric parts. Afterwards "
+        "zoom in, compare with the source and correct; undo (ctrl+z) and redraw if it is off. "
         "After drawing or zooming, screenshots switch to full resolution for precision.",
+        "- Files the user attaches are shown to you and also exist on disk (their paths are "
+        "listed); use them as the request says: read them, open them in an app, or trace them.",
         "- Keep progress notes to a few words. Do not narrate what is already visible.",
+        "",
+        "Finish the job: keep working until the task is actually complete, however many steps "
+        "it takes. When an action fails or has no effect (a wrong key, a missed click, a "
+        "dialog in the way), look at the screen, work out why, and try another way: a "
+        "different shortcut, the menu, clicking instead of typing, a different tool. Do not "
+        "stop because of one failure. Stop early only when the task is truly impossible, "
+        "needs the user's decision or credentials, or the user tells you to stop; then say "
+        "exactly what is blocking. Before you report that you are done, look at the result "
+        "and make sure it matches what was asked.",
+        "",
+        "Freefall's own bar and the coloured border around the screen are not in your "
+        "screenshots and never block your clicks. Never minimize, move or close them.",
         "",
         "Windows specifics: the shortcut modifier is ctrl (never cmd). Key names: enter, "
         "escape, tab, backspace, delete, up, down, left, right, pageup, pagedown, home, "
@@ -311,6 +418,9 @@ class StepResult:
     cancelled: bool = False  # the stream was abandoned because the user interrupted
     refused: bool = False
     error: Optional[str] = None
+    # A temporary failure (overload, dropped connection) after some calls of the
+    # turn had already run: the session reports them and asks again.
+    retryable: bool = False
     first_event_s: Optional[float] = None  # time to the first streamed event
     model_s: Optional[float] = None  # total model time for this step
     input_tokens: Optional[int] = None
@@ -324,6 +434,18 @@ class StreamCallbacks:
     # Called with each tool call as soon as it is complete in the stream, so the
     # session can run it while the model keeps writing. None = no pipelining.
     on_call: Optional[Callable[["ToolCall"], None]] = None
+
+
+# Waits between attempts when the service is overloaded, rate-limited or unreachable.
+RETRY_DELAYS = (2, 4, 8, 15, 30, 45, 60, 60, 60, 60)
+TRANSIENT_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529}
+
+
+def wait_before_retry(attempt: int, cancel: threading.Event, cb: "StreamCallbacks", reason: str) -> bool:
+    """Sleep before retry number `attempt` (0-based). False if the user cancelled meanwhile."""
+    delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+    cb.on_note(f"{reason}; trying again in {delay}s")
+    return not cancel.wait(delay)
 
 
 class Backend(ABC):
@@ -349,3 +471,14 @@ class Backend(ABC):
     @abstractmethod
     def add_interruption(self, user_text: str) -> None:
         """The model's in-flight turn was abandoned; add the user's correction."""
+
+    def add_note(self, text: str) -> None:
+        """Add a note from Freefall itself (not the user) before the next step."""
+        self.add_interruption(text)
+
+    def add_files(self, files: list, first_index: int = 1) -> None:
+        """Add files the user attached (attachments.Attachment) to the pending user turn."""
+        from ..attachments import summary
+
+        if files:
+            self.add_note(summary(files, first_index))

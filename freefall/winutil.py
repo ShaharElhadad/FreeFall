@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -37,6 +38,8 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
     user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.SetWindowDisplayAffinity.argtypes = (wintypes.HWND, wintypes.DWORD)
+    user32.GetWindowDisplayAffinity.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.IsWindowVisible.argtypes = (wintypes.HWND,)
     user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
     user32.GetWindowLongW.restype = wintypes.LONG
     user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.LONG)
@@ -93,9 +96,41 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         return ForegroundInfo(int(hwnd), buf.value, _process_name(pid.value))
 
-    def exclude_from_capture(hwnd: int) -> bool:
-        """Hide one of our windows from screenshots (Windows 10 2004+)."""
-        return bool(user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+    def exclude_from_capture(hwnd: int, on: bool = True) -> bool:
+        """Hide one of our windows from every screen capture (Windows 10 2004+)."""
+        return bool(user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE if on else WDA_NONE))
+
+    def display_affinity(hwnd: int) -> int:
+        v = wintypes.DWORD()
+        user32.GetWindowDisplayAffinity(hwnd, ctypes.byref(v))
+        return int(v.value)
+
+    def is_visible(hwnd: int) -> bool:
+        return bool(user32.IsWindowVisible(hwnd))
+
+    _dwmapi = None
+
+    def _dwm():
+        global _dwmapi
+        if _dwmapi is None:
+            _dwmapi = ctypes.WinDLL("dwmapi")
+            _dwmapi.DwmSetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+        return _dwmapi
+
+    def dwm_flush() -> None:
+        """Wait for the compositor's next frame, so a change is on screen."""
+        try:
+            _dwm().DwmFlush()
+        except Exception:
+            time.sleep(0.02)
+
+    def cloak(hwnd: int, on: bool) -> bool:
+        """Make a window invisible (still composed) without hiding it."""
+        val = wintypes.BOOL(1 if on else 0)
+        try:
+            return _dwm().DwmSetWindowAttribute(hwnd, 13, ctypes.byref(val), ctypes.sizeof(val)) == 0  # DWMWA_CLOAK
+        except Exception:
+            return False
 
     def set_click_through(hwnd: int, enabled: bool) -> None:
         ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
@@ -140,7 +175,19 @@ else:
     def foreground() -> ForegroundInfo:
         return ForegroundInfo(0, "", "")
 
-    def exclude_from_capture(hwnd: int) -> bool:
+    def exclude_from_capture(hwnd: int, on: bool = True) -> bool:
+        return False
+
+    def display_affinity(hwnd: int) -> int:
+        return 0
+
+    def is_visible(hwnd: int) -> bool:
+        return False
+
+    def dwm_flush() -> None:
+        pass
+
+    def cloak(hwnd: int, on: bool) -> bool:
         return False
 
     def set_click_through(hwnd: int, enabled: bool) -> None:
@@ -171,3 +218,33 @@ def pass_clicks_through(hwnds: list[int], x: int, y: int):
     finally:
         for h in touched:
             set_click_through(h, False)
+
+
+@contextmanager
+def hidden_from_capture(hwnds: list[int]):
+    """Keep our own windows out of one screenshot without hiding them.
+
+    They are excluded from capture only for the moment of the grab, so they
+    never cover what the agent needs to see, yet still show up in the user's
+    own screenshots and screen recordings. Windows that refuse the display
+    affinity are cloaked for that moment instead.
+    """
+    excluded: list[int] = []
+    cloaked: list[int] = []
+    for h in hwnds:
+        if not h or not is_visible(h):
+            continue
+        if exclude_from_capture(h, True):
+            excluded.append(h)
+        elif cloak(h, True):
+            cloaked.append(h)
+    if excluded or cloaked:
+        dwm_flush()
+        dwm_flush()  # the change is applied on one frame and presented on the next
+    try:
+        yield
+    finally:
+        for h in excluded:
+            exclude_from_capture(h, False)
+        for h in cloaked:
+            cloak(h, False)

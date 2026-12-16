@@ -129,6 +129,13 @@ class Action:
     smooth: bool = False  # path
     element_id: Optional[int] = None  # element
     element_action: str = ""  # element: click, invoke, set_value, ...
+    # trace (trace_shape tool) / shape (draw_shape tool)
+    file: Optional[str] = None  # trace: image or SVG file, or "attachment N"
+    detail: str = "medium"  # trace: low | medium | high
+    shape_id: Optional[int] = None  # shape: a traced shape
+    svg: Optional[str] = None  # shape: SVG document or path data
+    box: Optional[tuple[float, float, float, float]] = None  # shape: target box, model coordinates
+    keep_aspect: bool = True
 
     @property
     def has_point(self) -> bool:
@@ -171,6 +178,10 @@ class Action:
         if k == "paste":
             t = self.text or ""
             return f"Paste {len(t)} characters"
+        if k == "trace":
+            return f"Trace shape from {self.file or 'the screen'}"
+        if k == "shape":
+            return f"Draw shape #{self.shape_id}" if self.shape_id else "Draw SVG shape"
         if k == "move":
             return f"Move pointer{at}"
         if k == "wait":

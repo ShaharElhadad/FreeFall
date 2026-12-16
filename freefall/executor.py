@@ -52,6 +52,11 @@ class Executor:
         self._inspector = inspector
         self.ui_enabled = True
         self.last_ui_s = 0.0
+        # Shapes traced or drawn this conversation, by id (trace_shape / draw_shape).
+        self.shapes: dict = {}
+        self._next_shape = 1
+        # Files the user attached to the conversation, in order ("attachment 1" = first).
+        self.attachments: list[str] = []
 
     # -- screenshots ---------------------------------------------------------
 
@@ -205,12 +210,22 @@ class Executor:
             return ActionResult(True)
 
         if k in ("key", "hold_key"):
+            combo = (a.combo or "").strip()
             try:
-                mods, key = parse_combo(a.combo or "")
+                if k == "key" and len(combo.split()) > 1:
+                    # "ctrl+a Delete": several combos pressed one after another
+                    seq = [parse_combo(c) for c in combo.split()]
+                else:
+                    seq = [parse_combo(combo)]
             except KeyParseError as e:
-                return ActionResult(False, str(e))
+                return ActionResult(False, f"{e}. Key names: enter, escape, tab, backspace, delete, "
+                                           "space, up/down/left/right, home, end, pageup, pagedown, f1-f24, "
+                                           "win, ctrl, alt, shift, or a single character; combine with +.")
+            mods, key = seq[0]
             if k == "key":
-                d.press_combo(mods, key, min(max(a.repeat, 1), 100))
+                for _ in range(min(max(a.repeat, 1), 100)):
+                    for mods, key in seq:
+                        d.press_combo(mods, key, 1)
             else:
                 held = mods + ([key] if key else [])
                 for h in held:
@@ -236,7 +251,85 @@ class Executor:
         if k == "paste":
             return self._paste(a.text or "")
 
+        if k == "trace":
+            return self._trace(a)
+
+        if k == "shape":
+            return self._draw_shape(a)
+
         return ActionResult(False, f"Unsupported action: {k}")
+
+    # -- shapes ------------------------------------------------------------------
+
+    def resolve_file(self, ref: str) -> str:
+        import os
+        import re
+
+        m = re.fullmatch(r"\s*(?:attachment|file|קובץ)?\s*#?(\d+)\s*", ref, re.IGNORECASE)
+        if m:
+            i = int(m.group(1))
+            if not 1 <= i <= len(self.attachments):
+                raise ValueError(f"there is no attachment {i} (the user attached {len(self.attachments)})")
+            return self.attachments[i - 1]
+        path = os.path.expandvars(os.path.expanduser(ref.strip().strip('"')))
+        if not os.path.isfile(path):
+            raise ValueError(f"file not found: {ref}")
+        return path
+
+    def _store_shape(self, shape) -> int:
+        sid = self._next_shape
+        self._next_shape += 1
+        self.shapes[sid] = shape
+        return sid
+
+    def _trace(self, a: Action) -> ActionResult:
+        from PIL import Image
+
+        from . import shapes
+
+        try:
+            if a.file:
+                path = self.resolve_file(a.file)
+                if path.lower().endswith(".svg"):
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        shape = shapes.from_svg(f.read())
+                else:
+                    with Image.open(path) as im:
+                        im.load()
+                        shape = shapes.trace_image(im.copy(), a.detail)
+                where = path
+            else:
+                assert a.region is not None
+                target = self._geo().region_to_screen(*a.region)
+                img, _ = self.capturer.grab(target)
+                shape = shapes.trace_image(img, a.detail)
+                where = "the screen"
+        except (ValueError, OSError) as e:
+            return ActionResult(False, f"Could not trace: {e}")
+        sid = self._store_shape(shape)
+        return ActionResult(True, f"Shape {sid} traced from {where}: {shape.describe()}. "
+                                  f"Draw it with draw_shape shape={sid} in a box of that width/height ratio.")
+
+    def _draw_shape(self, a: Action) -> ActionResult:
+        from . import shapes
+
+        if a.shape_id is not None:
+            shape = self.shapes.get(a.shape_id)
+            if shape is None:
+                return ActionResult(False, f"No shape {a.shape_id}; trace it again.")
+            sid = a.shape_id
+        else:
+            try:
+                shape = shapes.from_svg(a.svg or "")
+            except ValueError as e:
+                return ActionResult(False, f"Could not read the SVG: {e}")
+            sid = self._store_shape(shape)
+        assert a.box is not None
+        strokes = shapes.fit(shape, a.box, a.keep_aspect)
+        res = self._draw(Action("path", strokes=strokes, closed=[False] * len(strokes), modifiers=a.modifiers))
+        if res.ok:
+            res.text = f"Drew shape {sid}: {len(strokes)} strokes. Zoom in to compare it with the source."
+        return res
 
     # -- drawing ---------------------------------------------------------------
 
