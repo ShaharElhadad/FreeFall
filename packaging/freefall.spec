@@ -28,5 +28,6 @@ exe = EXE(
     name="Freefall",
     console=False,
     uac_admin=False,
+    icon=os.path.join(ROOT, "packaging", "freefall.ico"),
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="Freefall")
