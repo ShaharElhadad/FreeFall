@@ -320,7 +320,11 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
             time.sleep(0.01)
             if time.time() - t0 > 10:
                 break
-        print(f"clicks {clicks}, cursor {drv.cursor_pos()}, translucent={translucent}")
+        import ctypes
+
+        ex = ctypes.windll.user32.GetWindowLongW(bar_hwnd, -20)
+        print(f"clicks {clicks}, cursor {drv.cursor_pos()}, translucent={translucent}, exstyle {ex:#x}, "
+              f"at point now: {winutil.own_window_at(cx, cy, [bar_hwnd, int(target.winId())])}, bar {bar_hwnd}")
         assert result["r"].ok
         assert clicks["button"] == 1 and clicks["bar"] == 0
         assert drv.cursor_pos() == home, "the user's cursor must come back"

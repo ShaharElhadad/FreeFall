@@ -156,19 +156,18 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
         changed = []
         for h in hwnds:
             ex = user32.GetWindowLongW(h, GWL_EXSTYLE)
-            if ex & WS_EX_TRANSPARENT and ex & WS_EX_LAYERED:
+            # Only layered (translucent) windows, like the bar and the glow, become
+            # click-through by style; an opaque window that is in the way is sent
+            # behind for the moment instead (see pass_clicks_through).
+            if not ex & WS_EX_LAYERED or ex & WS_EX_TRANSPARENT:
                 continue
-            user32.SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TRANSPARENT)
-            if not ex & WS_EX_LAYERED:  # a newly layered window needs an opacity, or it vanishes
-                user32.SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA)
-            user32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_FLAGS | 0x0004)  # + NOZORDER: apply the style now
+            user32.SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT)
             changed.append((h, ex))
         return changed
 
     def restore_input(changed: list[tuple[int, int]]) -> None:
         for h, ex in changed:
             user32.SetWindowLongW(h, GWL_EXSTYLE, ex)
-            user32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_FLAGS | 0x0004)
 
     def own_window_at(x: int, y: int, hwnds: list[int]) -> int:
         """Which of our windows would receive a click at (x, y), if any."""
