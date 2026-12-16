@@ -1,0 +1,80 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # publishes the "latest" release with the installer
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --ignore=tests/windows
+
+      - name: Build Freefall.exe
+        run: pyinstaller packaging/freefall.spec --noconfirm
+
+      - name: Smoke-test the executable
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Freefall\Freefall.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Build the installer and the portable zip
+        id: package
+        shell: pwsh
+        run: |
+          $v = python -c "import freefall; print(freefall.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=$v" packaging\freefall.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path dist\Freefall -DestinationPath dist\Freefall-portable.zip -Force
+          Get-Item dist\Freefall-Setup.exe, dist\Freefall-portable.zip | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Freefall-Setup
+          path: dist/Freefall-Setup.exe
+
+      - name: Windows input and capture tests
+        run: python -m pytest -q -rs -s tests/windows
+
+      - name: Self-test (real screen capture, SendInput and UI Automation)
+        if: ${{ !cancelled() }}
+        run: python -m freefall --selftest
+
+      - name: Scripted benchmark (real input into the benchmark window)
+        if: ${{ !cancelled() }}
+        run: python -m freefall --benchmark --scripted --timeout 60
+
+      - name: Publish the "latest" release
+        if: ${{ github.event_name == 'push' && success() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.package.outputs.version }}"
+          $branch = "${{ github.ref_name }}"
+          $notes = "Freefall $v, built from $branch at ${{ github.sha }}.`n`nInstall: download Freefall-Setup.exe and run it (no administrator rights needed). Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway.`n`nPortable: unzip Freefall-portable.zip and run Freefall.exe."
+          gh release delete latest --yes --cleanup-tag 2>$null
+          $global:LASTEXITCODE = 0
+          gh release create latest dist\Freefall-Setup.exe dist\Freefall-portable.zip --target "${{ github.sha }}" --title "Freefall $v" --notes "$notes" --latest

@@ -1,0 +1,503 @@
+"""Application controller: wires the session, voice, hooks and UI together."""
+
+from __future__ import annotations
+
+import sys
+import time
+from typing import Optional
+
+from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtGui import QAction, QFont, QGuiApplication
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import winutil
+from .actionlog import ActionLog
+from .agent.base import Backend, system_prompt
+from .config import Settings, app_dir, get_api_key
+from .executor import Executor
+from .screen import ScreenCapturer
+from .session import Session, State
+from .tts import Speaker
+from .ui import strings, theme
+from .ui.bridge import Bridge
+from .ui.describe import describe
+from .ui.glow import ScreenGlow
+from .ui.icon import app_icon
+from .ui.onboarding import Onboarding
+from .ui.overlay import Overlay
+from .ui.settings_dialog import SettingsWindow
+from .ui.strings import tr
+from .voice import VoiceListener, make_transcriber
+from .winhooks import Hooks
+from .winput import default_driver
+
+WORKING = {State.THINKING.value, State.ACTING.value, State.CONFIRMING.value}
+BACKEND_KEYS = {"provider", "model", "api_key", "confirm_sensitive_actions"}
+VOICE_KEYS = {"transcriber", "language", "elevenlabs_key", "elevenlabs_stt_model"}
+TTS_KEYS = {"tts_engine", "elevenlabs_key", "elevenlabs_voice_id", "elevenlabs_tts_model", "language"}
+
+
+class Controller(QObject):
+    def __init__(self, app: QApplication, settings: Settings):
+        super().__init__()
+        self.app = app
+        self.settings = settings
+        self.bridge = Bridge()
+        self.overlay = Overlay(settings.speed)
+        self.glow = ScreenGlow()
+        self.glow.stay_below(self.overlay)
+        self.capturer = ScreenCapturer(settings.monitor, exclude=self._capture_hidden)
+        # Our windows, left out of the agent's screenshots (only for the moment of each grab).
+        self._capture_hwnds: list[int] = [int(self.glow.winId()), int(self.overlay.winId())]
+        self.log = ActionLog(settings.keep_action_log)
+        self.executor = Executor(
+            default_driver(),
+            self.capturer,
+            blocked_apps=settings.blocked_apps,
+            on_point=lambda x, y, k: self.bridge.point.emit(x, y, k),
+            own_windows=self._own_windows,
+        )
+        self.session = Session(
+            self._make_backend,
+            self.executor,
+            self.bridge,
+            speed_name=lambda: self.settings.speed,
+            attach_screenshots=settings.attach_screenshot_after_actions,
+            max_steps=settings.max_steps,
+            log=self.log,
+            pipeline=settings.pipeline_actions,
+        )
+        self.session.describe = describe
+        self.executor.ui_enabled = settings.ui_automation
+        self.voice: Optional[VoiceListener] = None
+        self.speaker = Speaker(on_busy=self._on_speaking_reply, on_error=self.log_error)
+        self._configure_speaker()
+        self.hooks = Hooks(
+            settings.hotkey_summon,
+            on_hotkey=self.bridge.hotkey.emit,
+            on_escape=self.bridge.escape.emit,
+            on_user_input=self.bridge.user_input.emit,
+        )
+        self.hooks.takeover_enabled = settings.pause_on_user_input
+        self._return_focus_to = 0
+        self._own_hwnds: list[int] = []
+        self._last_request = ""
+        self._settings_win: Optional[SettingsWindow] = None
+        self._onboarding: Optional[Onboarding] = None
+        self._level_listeners: list = []
+        self._connect()
+        self._tray()
+        self._place_windows()
+
+    # ------------------------------------------------------------- plumbing
+
+    def _make_backend(self) -> Backend:
+        s = self.settings
+        prompt = system_prompt(
+            os_name="Windows",
+            confirm=s.confirm_sensitive_actions,
+            auto_screenshot=s.attach_screenshot_after_actions,
+        )
+        if s.provider == "openai":
+            from .agent.openai_backend import OpenAIBackend
+
+            return OpenAIBackend(s.openai_model, prompt, get_api_key("openai"),
+                                 confirm_tool=s.confirm_sensitive_actions)
+        from .agent.anthropic_backend import AnthropicBackend
+
+        return AnthropicBackend(s.anthropic_model, prompt, get_api_key("anthropic"),
+                                confirm_tool=s.confirm_sensitive_actions)
+
+    def _own_windows(self) -> list[int]:
+        return list(self._own_hwnds)
+
+    def _capture_hidden(self) -> list[int]:
+        return list(self._capture_hwnds)
+
+    def _hide_from_agent(self, widget) -> None:
+        hwnd = int(widget.winId())
+        if hwnd not in self._capture_hwnds:
+            self._capture_hwnds.append(hwnd)
+
+    def _connect(self) -> None:
+        b, o = self.bridge, self.overlay
+        b.state_changed.connect(self._on_state)
+        b.user_said.connect(self._on_user_said)
+        b.note_added.connect(lambda t: o.show_detail(t.strip()[-120:]) if t.strip() else None)
+        b.reply_delta_added.connect(o.append_reply)
+        b.reply_ready.connect(self._on_reply)
+        b.action_started.connect(o.add_step)
+        b.confirm_requested.connect(self._on_confirm)
+        b.error_raised.connect(lambda m: o.set_state("error", m))
+        b.point.connect(self.glow.ripple)
+        b.mic_level.connect(self._on_level)
+        b.mic_speaking.connect(self._on_mic_speaking)
+        b.selftest_done.connect(self._show_selftest)
+        b.heard.connect(self._on_heard)
+        b.voice_error.connect(lambda m: o.show_detail(m))
+        b.hotkey.connect(self.toggle)
+        b.escape.connect(self.session.stop)
+        b.user_input.connect(self._on_user_input)
+
+        o.submitted.connect(self._on_typed)
+        o.stop_clicked.connect(self.session.stop)
+        o.mic_toggled.connect(self._set_voice)
+        o.speed_changed.connect(self._on_speed)
+        o.approve_clicked.connect(lambda: self.session.answer_confirmation(True))
+        o.deny_clicked.connect(lambda: self.session.answer_confirmation(False))
+        o.resume_clicked.connect(self.session.resume)
+        o.retry_clicked.connect(lambda: self.session.submit(self._last_request) if self._last_request else None)
+        o.settings_clicked.connect(self.open_settings)
+        o.new_clicked.connect(self._new_conversation)
+        o.hide_clicked.connect(self.hide)
+
+    def _tray(self) -> None:
+        self.tray = QSystemTrayIcon(app_icon(), self)
+        self.tray.setToolTip(f"Freefall · {self.settings.hotkey_summon}")
+        menu = QMenu()
+        menu.setLayoutDirection(strings.direction())
+        menu.addAction(QAction(tr("tray.open"), menu, triggered=self.show))
+        menu.addAction(QAction(tr("tray.settings"), menu, triggered=self.open_settings))
+        menu.addAction(QAction(tr("tray.logs"), menu, triggered=self._open_logs))
+        menu.addAction(QAction(tr("tray.selftest"), menu, triggered=self.run_selftest))
+        menu.addSeparator()
+        menu.addAction(QAction(tr("tray.quit"), menu, triggered=self.quit))
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(lambda r: self.toggle() if r == QSystemTrayIcon.Trigger else None)
+        self.tray.show()
+
+    def _target_screen(self):
+        rect = self.capturer.monitor_rect()
+        for s in QGuiApplication.screens():  # match the captured monitor by physical size
+            dpr = s.devicePixelRatio() or 1.0
+            g = s.geometry()
+            if round(g.width() * dpr) == rect.width and round(g.height() * dpr) == rect.height:
+                return s, rect
+        return QGuiApplication.primaryScreen(), rect
+
+    def _place_windows(self) -> None:
+        screen, rect = self._target_screen()
+        self.overlay.place(screen)
+        self.glow.cover(screen, rect)
+
+    def start(self) -> None:
+        self.hooks.start()
+        QTimer.singleShot(1500, self._report_hook_error)
+        if not self.settings.onboarded:
+            self.open_onboarding()
+        else:
+            self.show()
+
+    def _report_hook_error(self) -> None:
+        if self.hooks.error:
+            self.tray.showMessage("Freefall", self.hooks.error, QSystemTrayIcon.Warning)
+
+    # ----------------------------------------------------------- onboarding
+
+    def open_onboarding(self) -> None:
+        self._onboarding = Onboarding(self.settings, mic_level_source=self._level_listeners.append)
+        self._onboarding.finished.connect(self._onboarding_done)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self._onboarding.adjustSize()
+        self._onboarding.move(screen.center() - self._onboarding.rect().center())
+        self._onboarding.show()
+        self._hide_from_agent(self._onboarding)
+        if self.settings.voice_enabled:
+            self._set_voice(True)  # drives the mic test
+
+    def _onboarding_done(self, s: Settings) -> None:
+        self._level_listeners.clear()
+        self._apply_all(s)
+        self._onboarding = None
+        self.show()
+
+    # ---------------------------------------------------------- show / hide
+
+    def toggle(self) -> None:
+        if self.overlay.isVisible() and not self.session.busy and self.overlay.input.hasFocus():
+            self.hide()
+            return
+        self.show(focus=True)
+
+    def show(self, focus: bool = True) -> None:
+        fg = winutil.foreground()
+        if fg.hwnd and fg.hwnd not in self._own_hwnds:
+            self._return_focus_to = fg.hwnd
+        self._place_windows()
+        self.overlay.show()
+        hwnd = int(self.overlay.winId())
+        if hwnd not in self._own_hwnds:
+            self._own_hwnds.append(hwnd)
+        if focus:
+            winutil.set_no_activate(hwnd, False)
+            self.overlay.focus_input()
+        if self.settings.voice_enabled and self.voice is None:
+            self._set_voice(True)
+
+    def hide(self) -> None:
+        self._set_voice(False)
+        self.overlay.hide()
+
+    def quit(self) -> None:
+        self.session.stop()
+        self._set_voice(False)
+        self.hooks.stop()
+        self.tray.hide()
+        self.app.quit()
+
+    # ---------------------------------------------------------------- input
+
+    def _give_focus_back(self) -> None:
+        """The agent must type into the user's app, not into our text field."""
+        hwnd = int(self.overlay.winId())
+        winutil.set_no_activate(hwnd, True)
+        if self._return_focus_to:
+            winutil.activate(self._return_focus_to)
+
+    def _on_user_said(self, text: str) -> None:
+        if not self.session.busy or self.overlay.state in ("idle", "listening", "done", "error"):
+            self._last_request = text
+            self.overlay.show_user(text)
+
+    def _on_typed(self, text: str) -> None:
+        files = self.overlay.take_files()
+        if files and not text:
+            text = tr("files.only")
+        self._give_focus_back()
+        self.session.submit(text, files)
+
+    def _on_heard(self, text: str) -> None:
+        if not self.overlay.isVisible():
+            return
+        if self.session.busy and not self.settings.listen_while_working:
+            return
+        if not self.session.busy:
+            self.overlay.show_listening(text)
+        self.session.submit(text, self.overlay.take_files())
+
+    def _on_user_input(self, kind: str) -> None:
+        if self.settings.pause_on_user_input:
+            self.session.pause(tr("takeover"))
+
+    def _on_speed(self, key: str) -> None:
+        self.settings.speed = key
+        self.settings.save()
+
+    # ---------------------------------------------------------------- voice
+
+    def _on_level(self, level: float) -> None:
+        self.overlay.set_level(level)
+        for fn in list(self._level_listeners):
+            fn(level)
+
+    def _set_voice(self, on: bool) -> None:
+        if on and self.voice is None:
+            try:
+                transcriber = make_transcriber(
+                    self.settings.transcriber,
+                    openai_key=get_api_key("openai"),
+                    elevenlabs_key=get_api_key("elevenlabs"),
+                    elevenlabs_model=self.settings.elevenlabs_stt_model,
+                    openai_model=self.settings.transcription_model,
+                    local_model=self.settings.local_whisper_model,
+                )
+            except Exception:
+                transcriber = None
+            if transcriber is None:
+                self.overlay.set_mic(False)
+                self.overlay.show_detail(tr("voice.unavailable"))
+                return
+            b = self.bridge
+            self.voice = VoiceListener(
+                transcriber, on_text=b.heard.emit, on_level=b.mic_level.emit,
+                on_speaking=b.mic_speaking.emit, on_error=b.voice_error.emit,
+                language=self.settings.language,
+            )
+            try:
+                self.voice.start()
+            except Exception as e:
+                self.voice = None
+                self.overlay.set_mic(False)
+                self.overlay.show_detail(tr("voice.mic_error", e=e))
+                return
+            self.overlay.set_mic(True)
+        elif not on and self.voice is not None:
+            self.voice.stop()
+            self.voice = None
+            self.overlay.set_mic(False)
+
+    def _on_mic_speaking(self, speaking: bool) -> None:
+        if speaking and not self.session.busy and self.overlay.isVisible():
+            self.overlay.show_listening("")
+
+    def _on_speaking_reply(self, busy: bool) -> None:
+        if self.voice is not None:
+            self.voice.mute(busy)  # don't transcribe our own voice
+
+    # ---------------------------------------------------------------- state
+
+    def _on_state(self, state: str, detail: str) -> None:
+        if state == "idle" and self.voice is not None and not detail:
+            state = "listening"
+        if state in ("done",):
+            self.glow.set_state(state)
+            self.hooks.arm(False)
+            return  # the reply card is shown by _on_reply
+        self.overlay.set_state(state, detail)
+        self.glow.set_state(state)
+        if self.overlay.isVisible():
+            self.overlay.raise_()  # keep the bar above the full-screen glow layer
+        self.hooks.arm(state in WORKING)
+        if state in WORKING:
+            self.speaker.stop()
+
+    def _on_reply(self, text: str) -> None:
+        stats = [s for s in self.session.stats if not s.get("final")]
+        steps = sum(s.get("actions") or 0 for s in stats) or None
+        seconds = None
+        if self.session.task_started:
+            end = self.session.task_ended or time.perf_counter()
+            seconds = max(end - self.session.task_started, 0.0)
+        self.overlay.set_state("done")
+        self.overlay.show_reply(text, steps, seconds)
+        if self.settings.speak_replies:
+            self.speaker.say(text)
+
+    def _on_confirm(self, summary: str) -> None:
+        self.overlay.show_confirm(summary)
+        self.tray.showMessage(tr("confirm.tray_title"), summary, QSystemTrayIcon.Information, 4000)
+
+    def _new_conversation(self) -> None:
+        self.session.new_conversation()
+        self.overlay.show_reply("")
+        self.overlay.set_state("listening" if self.voice else "idle")
+
+    # ------------------------------------------------------------- settings
+
+    def open_settings(self) -> None:
+        if self._settings_win is not None and self._settings_win.isVisible():
+            self._settings_win.raise_()
+            self._settings_win.activateWindow()
+            return
+        import mss
+
+        with getattr(mss, "MSS", mss.mss)() as sct:
+            monitors = [f"{i} · {m['width']}×{m['height']}" for i, m in enumerate(sct.monitors[1:], 1)]
+        self._settings_win = SettingsWindow(self.settings, monitors)
+        self._settings_win.changed.connect(self._apply_setting)
+        self._settings_win.show()
+        self._hide_from_agent(self._settings_win)
+
+    def _apply_setting(self, s: Settings, key: str) -> None:
+        self.settings = s
+        if key == "monitor":
+            self.capturer.monitor_index = s.monitor
+            self._place_windows()
+        elif key == "blocked_apps":
+            self.executor.blocked = {a.lower() for a in s.blocked_apps}
+        elif key == "max_steps":
+            self.session.max_steps = s.max_steps
+        elif key == "pipeline_actions":
+            self.session.pipeline = s.pipeline_actions
+        elif key == "ui_automation":
+            self.executor.ui_enabled = s.ui_automation
+        elif key == "keep_action_log":
+            self.log.enabled = s.keep_action_log
+        elif key == "pause_on_user_input":
+            self.hooks.takeover_enabled = s.pause_on_user_input
+        elif key == "speed":
+            self.overlay.speed.set_speed(s.speed)
+        elif key == "ui_language":
+            self.tray.showMessage("Freefall", "השפה תתעדכן אחרי הפעלה מחדש / Restart to apply the language.",
+                                  QSystemTrayIcon.Information, 4000)
+        if key in BACKEND_KEYS:
+            # backend-affecting changes start a fresh conversation
+            self.session.new_conversation()
+            self.session.backend = None
+        if key in VOICE_KEYS and self.voice is not None:
+            self._set_voice(False)
+            self._set_voice(True)
+        if key in TTS_KEYS:
+            self._configure_speaker()
+
+    def _configure_speaker(self) -> None:
+        s = self.settings
+        key = get_api_key("elevenlabs")
+        engine = "elevenlabs" if (s.tts_engine == "elevenlabs" or (s.tts_engine == "auto" and key)) else "windows"
+        self.speaker.configure(engine=engine, elevenlabs_key=key, voice_id=s.elevenlabs_voice_id,
+                               model=s.elevenlabs_tts_model, language=s.language)
+
+    def log_error(self, text: str) -> None:
+        try:
+            self.log.write("voice_error", text=text)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ self-test
+
+    def run_selftest(self) -> None:
+        """Run the self-test off the UI thread and show the report."""
+        import threading
+
+        from .selftest import collect, report, report_path
+
+        self.tray.showMessage(tr("selftest.title"), tr("selftest.running"), QSystemTrayIcon.Information, 3000)
+
+        def work():
+            try:
+                text = report(collect())
+            except Exception as e:
+                text = f"[FAIL] self-test: {type(e).__name__}: {e}"
+            try:
+                report_path().write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + text + "\n", encoding="utf-8")
+            except OSError:
+                pass
+            self.bridge.selftest_done.emit(text)
+
+        threading.Thread(target=work, name="freefall-selftest", daemon=True).start()
+
+    def _show_selftest(self, text: str) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(QMessageBox.Information, tr("selftest.title"), text)
+        box.setLayoutDirection(Qt.LeftToRight)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.exec()
+
+    def _apply_all(self, s: Settings) -> None:
+        for key in ("monitor", "blocked_apps", "max_steps", "pipeline_actions", "ui_automation",
+                    "keep_action_log", "pause_on_user_input", "speed", "provider", "language"):
+            self._apply_setting(s, key)
+
+    def _open_logs(self) -> None:
+        import os
+
+        path = app_dir() / "logs"
+        path.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+
+
+def setup_ui(app: QApplication, settings: Settings) -> None:
+    """Language, fonts and theme: shared by the app, onboarding and tests."""
+    strings.set_language(settings.ui_language)
+    family = theme.load_fonts()
+    theme.FONT_FAMILY = family
+    f = QFont(family)
+    f.setPixelSize(14)
+    app.setFont(f)
+    app.setLayoutDirection(strings.direction())
+    theme.manager().set_setting(settings.theme)
+
+
+def run() -> int:
+    winutil.set_dpi_awareness()
+    app = QApplication(sys.argv)
+    app.setApplicationName("Freefall")
+    app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(app_icon())
+    settings = Settings.load()
+    setup_ui(app, settings)
+    ctl = Controller(app, settings)
+    ctl.start()
+    return app.exec()
