@@ -27,6 +27,8 @@ class Bridge(QObject, SessionEvents):
     escape = Signal()
     user_input = Signal(str)
     selftest_done = Signal(str)
+    update_result = Signal(object)
+    update_downloaded = Signal(str)
 
     # SessionEvents ---------------------------------------------------------
     def state(self, state: State, detail: str = "") -> None:

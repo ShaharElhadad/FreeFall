@@ -113,7 +113,8 @@ def test_trace_from_screen_then_draw(fake_screen, executor):
     r = executor.run(Action("shape", shape_id=1, box=(10, 10, 110, 110)))
     assert r.ok
     ev = executor.driver.events
-    assert ev.count(("button", "left", True)) == 1 and ev[-1] == ("button", "left", False)
+    assert ev.count(("button", "left", True)) == 1
+    assert [e for e in ev if e[0] == "button"][-1] == ("button", "left", False)
     assert executor.run(Action("shape", shape_id=9, box=(0, 0, 10, 10))).ok is False
 
 

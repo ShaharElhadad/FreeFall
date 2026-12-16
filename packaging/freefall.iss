@@ -46,3 +46,5 @@ Name: "{userstartup}\Freefall"; Filename: "{app}\Freefall.exe"; Tasks: startup
 
 [Run]
 Filename: "{app}\Freefall.exe"; Description: "{cm:LaunchProgram,Freefall}"; Flags: nowait postinstall skipifsilent
+; After an in-app update (silent install), start the new version again.
+Filename: "{app}\Freefall.exe"; Flags: nowait; Check: WizardSilent

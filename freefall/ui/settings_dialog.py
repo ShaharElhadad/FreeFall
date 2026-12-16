@@ -80,6 +80,7 @@ class SettingsWindow(QWidget):
 
     changed = Signal(object, str)
     voices_loaded = Signal(list)
+    check_updates_clicked = Signal()
 
     def __init__(self, settings: Settings, monitors: list[str], parent=None):
         super().__init__(parent)
@@ -208,6 +209,8 @@ class SettingsWindow(QWidget):
         self._load_voices()
 
         # control & safety
+        self.return_cursor = Toggle(s.return_cursor)
+        self.return_cursor.toggled.connect(lambda v: self._set("return_cursor", v))
         self.pause = Toggle(s.pause_on_user_input)
         self.pause.toggled.connect(lambda v: self._set("pause_on_user_input", v))
         self.confirm = Toggle(s.confirm_sensitive_actions)
@@ -228,6 +231,7 @@ class SettingsWindow(QWidget):
         section("control", tr("st.control"), [
             row(tr("ob.look.hotkey"), hotkey_view(s.hotkey_summon), tr("ob.look.hotkey_desc")),
             row(tr("ob.safe.pause"), self.pause, tr("ob.safe.pause_desc")),
+            row(tr("st.return_cursor"), self.return_cursor, tr("st.return_cursor_desc")),
             row(tr("ob.safe.confirm"), self.confirm, tr("ob.safe.confirm_desc")),
             row("UI Automation", self.ui_auto),
             row("Pipelining", self.pipeline),
@@ -243,7 +247,31 @@ class SettingsWindow(QWidget):
         section("privacy", tr("st.privacy"), [row(tr("ob.safe.log"), self.log, tr("ob.safe.log_desc")), row(tr("st.logs"), logs_btn)])
 
         # about
-        section("about", tr("st.about"), [row("Freefall", Label(tr("st.version", v=__version__), 13, role="secondary"))])
+        from ..updater import current_label
+
+        upd_btn = PillButton(tr("upd.check"), True, 38)
+        upd_btn.setMinimumWidth(160)
+        upd_btn.clicked.connect(self.check_updates_clicked)
+        gh_box = QWidget()
+        gl = QHBoxLayout(gh_box)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(8)
+        self.gh_key = LineField("github_pat_…", password=True)
+        self.gh_key.setFixedWidth(200)
+        self.gh_key.setLayoutDirection(Qt.LeftToRight)
+        self.gh_key.editingFinished.connect(self._gh_key_changed)
+        self.gh_chip = Chip(tr("ob.ai.key_saved"), "success")
+        self.gh_chip.setVisible(bool(get_api_key("github")))
+        gl.addWidget(self.gh_chip)
+        gl.addWidget(self.gh_key)
+        self.auto_upd = Toggle(s.check_updates)
+        self.auto_upd.toggled.connect(lambda v: self._set("check_updates", v))
+        section("about", tr("st.about"), [
+            row("Freefall", Label(tr("st.version", v=current_label()), 13, role="secondary")),
+            row(tr("upd.check"), upd_btn),
+            row(tr("upd.auto"), self.auto_upd),
+            row(tr("upd.token"), gh_box, tr("upd.token_desc")),
+        ])
         cl.addStretch(1)
 
         # navigation
@@ -325,6 +353,17 @@ class SettingsWindow(QWidget):
 
     def _refresh_key_chip(self):
         self.key_chip.setVisible(bool(get_api_key(self.s.provider)))
+
+    def _gh_key_changed(self):
+        text = self.gh_key.text().strip()
+        if not text:
+            return
+        try:
+            set_api_key("github", text)
+        except Exception:
+            return
+        self.gh_key.clear()
+        self.gh_chip.setVisible(True)
 
     # -- ElevenLabs --
 

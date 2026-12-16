@@ -79,12 +79,15 @@ class Controller(QObject):
             on_user_input=self.bridge.user_input.emit,
         )
         self.hooks.takeover_enabled = settings.pause_on_user_input
+        self.executor.block_user_mouse = self.hooks.block_mouse
+        self.executor.return_cursor = settings.return_cursor
         self._return_focus_to = 0
         self._own_hwnds: list[int] = []
         self._last_request = ""
         self._settings_win: Optional[SettingsWindow] = None
         self._onboarding: Optional[Onboarding] = None
         self._level_listeners: list = []
+        self._pending_update = None
         self._connect()
         self._tray()
         self._place_windows()
@@ -133,6 +136,8 @@ class Controller(QObject):
         b.mic_level.connect(self._on_level)
         b.mic_speaking.connect(self._on_mic_speaking)
         b.selftest_done.connect(self._show_selftest)
+        b.update_result.connect(self._on_update_result)
+        b.update_downloaded.connect(self._install_update)
         b.heard.connect(self._on_heard)
         b.voice_error.connect(lambda m: o.show_detail(m))
         b.hotkey.connect(self.toggle)
@@ -160,6 +165,7 @@ class Controller(QObject):
         menu.addAction(QAction(tr("tray.settings"), menu, triggered=self.open_settings))
         menu.addAction(QAction(tr("tray.logs"), menu, triggered=self._open_logs))
         menu.addAction(QAction(tr("tray.selftest"), menu, triggered=self.run_selftest))
+        menu.addAction(QAction(tr("upd.check"), menu, triggered=lambda: self.check_updates(True)))
         menu.addSeparator()
         menu.addAction(QAction(tr("tray.quit"), menu, triggered=self.quit))
         self.tray.setContextMenu(menu)
@@ -183,6 +189,8 @@ class Controller(QObject):
     def start(self) -> None:
         self.hooks.start()
         QTimer.singleShot(1500, self._report_hook_error)
+        if self.settings.check_updates:
+            QTimer.singleShot(20000, lambda: self.check_updates(False))
         if not self.settings.onboarded:
             self.open_onboarding()
         else:
@@ -385,6 +393,7 @@ class Controller(QObject):
             monitors = [f"{i} · {m['width']}×{m['height']}" for i, m in enumerate(sct.monitors[1:], 1)]
         self._settings_win = SettingsWindow(self.settings, monitors)
         self._settings_win.changed.connect(self._apply_setting)
+        self._settings_win.check_updates_clicked.connect(lambda: self.check_updates(True))
         self._settings_win.show()
         self._hide_from_agent(self._settings_win)
 
@@ -405,6 +414,8 @@ class Controller(QObject):
             self.log.enabled = s.keep_action_log
         elif key == "pause_on_user_input":
             self.hooks.takeover_enabled = s.pause_on_user_input
+        elif key == "return_cursor":
+            self.executor.return_cursor = s.return_cursor
         elif key == "speed":
             self.overlay.speed.set_speed(s.speed)
         elif key == "ui_language":
@@ -456,6 +467,112 @@ class Controller(QObject):
 
         threading.Thread(target=work, name="freefall-selftest", daemon=True).start()
 
+    # -------------------------------------------------------------- updates
+
+    def check_updates(self, interactive: bool = True) -> None:
+        """Look for a newer version off the UI thread; `interactive` reports every outcome."""
+        import threading
+
+        from . import updater
+
+        def work():
+            res: dict = {"interactive": interactive}
+            try:
+                repo = None if updater.is_frozen() else updater.source_dir()
+                if repo:
+                    res.update(kind="source", repo=repo, behind=updater.source_behind(repo))
+                else:
+                    res.update(kind="release", info=updater.check(get_api_key("github")))
+            except updater.UpdateError as e:
+                res["error"] = str(e)
+            except Exception as e:
+                res["error"] = f"{type(e).__name__}: {e}"
+            self.bridge.update_result.emit(res)
+
+        threading.Thread(target=work, name="freefall-update-check", daemon=True).start()
+
+    def _on_update_result(self, res: dict) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from . import updater
+
+        interactive = res.get("interactive")
+        title = tr("upd.title")
+        if "error" in res:
+            if interactive:
+                msg = tr("upd.private") if res["error"] == "private" else tr("upd.error", e=res["error"])
+                QMessageBox.warning(None, title, msg)
+            return
+        if res["kind"] == "source":
+            if not res["behind"]:
+                if interactive:
+                    QMessageBox.information(None, title, tr("upd.latest", cur=updater.current_label()))
+                return
+            if QMessageBox.question(None, title, tr("upd.source_behind", n=res["behind"])) == QMessageBox.Yes:
+                self._update_source(res["repo"])
+            return
+        info = res.get("info")
+        if info is None:
+            if interactive:
+                QMessageBox.information(None, title, tr("upd.latest", cur=updater.current_label()))
+            return
+        if not interactive:
+            self._pending_update = info
+            try:
+                self.tray.messageClicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            self.tray.messageClicked.connect(lambda: self._ask_install(self._pending_update))
+            self.tray.showMessage(title, tr("upd.tray", new=info.label()), QSystemTrayIcon.Information, 10000)
+            return
+        self._ask_install(info)
+
+    def _ask_install(self, info) -> None:
+        import threading
+
+        from PySide6.QtWidgets import QMessageBox
+
+        from . import updater
+
+        if info is None:
+            return
+        text = tr("upd.available", new=info.label(), cur=updater.current_label())
+        if QMessageBox.question(None, tr("upd.title"), text) != QMessageBox.Yes:
+            return
+        self.tray.showMessage(tr("upd.title"), tr("upd.downloading"), QSystemTrayIcon.Information, 4000)
+
+        def work():
+            try:
+                path = updater.download(info, get_api_key("github"))
+            except Exception as e:
+                self.bridge.update_result.emit({"interactive": True, "error": str(e)})
+                return
+            self.bridge.update_downloaded.emit(path)
+
+        threading.Thread(target=work, name="freefall-update-download", daemon=True).start()
+
+    def _install_update(self, path: str) -> None:
+        from . import updater
+
+        self.session.stop()
+        updater.install(path)  # the installer closes Freefall, updates it and starts it again
+        QTimer.singleShot(300, self.quit)
+
+    def _update_source(self, repo: str) -> None:
+        from PySide6.QtCore import QProcess
+        from PySide6.QtWidgets import QMessageBox
+
+        from . import updater
+
+        try:
+            updater.source_update(repo)
+        except Exception as e:
+            QMessageBox.warning(None, tr("upd.title"), tr("upd.error", e=e))
+            return
+        QMessageBox.information(None, tr("upd.title"), tr("upd.source_done"))
+        QProcess.startDetached(sys.executable, ["-m", "freefall"], repo)
+        self.quit()
+
     def _show_selftest(self, text: str) -> None:
         from PySide6.QtWidgets import QMessageBox
 
@@ -465,7 +582,7 @@ class Controller(QObject):
         box.exec()
 
     def _apply_all(self, s: Settings) -> None:
-        for key in ("monitor", "blocked_apps", "max_steps", "pipeline_actions", "ui_automation",
+        for key in ("monitor", "blocked_apps", "max_steps", "pipeline_actions", "ui_automation", "return_cursor",
                     "keep_action_log", "pause_on_user_input", "speed", "provider", "language"):
             self._apply_setting(s, key)
 
