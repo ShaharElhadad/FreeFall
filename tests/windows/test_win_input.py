@@ -257,6 +257,9 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
     clicks = {"button": 0, "bar": 0}
 
     target = QPushButton("Target")
+    # On top of everything else on the desktop (a background process cannot
+    # bring a new window to the front), but under our bar, shown after it.
+    target.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint)
     target.setGeometry(200, 200, 300, 120)
     target.clicked.connect(lambda: clicks.__setitem__("button", clicks["button"] + 1))
 
@@ -279,7 +282,12 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
         app.processEvents()
         time.sleep(0.02)
     tl, tt, tr_, tb = winutil.window_rect(int(target.winId()))
-    bar.setGeometry(0, 0, 10, 10)
+    cx, cy = (tl + tr_) // 2, (tt + tb) // 2
+    bar.hide()
+    app.processEvents()
+    assert winutil.own_window_at(cx, cy, [int(target.winId())]), "the target must be the window at that point"
+    bar.show()
+    bar.raise_()
     app.processEvents()
     # cover the button's centre with the bar (physical pixels -> Qt logical)
     dpr = bar.devicePixelRatioF() or 1.0
@@ -288,7 +296,6 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
         app.processEvents()
         time.sleep(0.02)
     bar_hwnd = int(bar.winId())
-    cx, cy = (tl + tr_) // 2, (tt + tb) // 2
     assert winutil.own_window_at(cx, cy, [bar_hwnd]) == bar_hwnd, "the bar should cover the button"
 
     drv = WindowsInputDriver()
