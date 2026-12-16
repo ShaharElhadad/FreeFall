@@ -162,12 +162,14 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
             if not ex & WS_EX_LAYERED or ex & WS_EX_TRANSPARENT:
                 continue
             user32.SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT)
+            user32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_FLAGS | 0x0004)  # + NOZORDER: apply the style now
             changed.append((h, ex))
         return changed
 
     def restore_input(changed: list[tuple[int, int]]) -> None:
         for h, ex in changed:
             user32.SetWindowLongW(h, GWL_EXSTYLE, ex)
+            user32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_FLAGS | 0x0004)
 
     def own_window_at(x: int, y: int, hwnds: list[int]) -> int:
         """Which of our windows would receive a click at (x, y), if any."""
