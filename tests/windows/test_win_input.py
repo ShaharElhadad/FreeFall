@@ -328,6 +328,13 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
         assert result["r"].ok
         assert clicks["button"] == 1 and clicks["bar"] == 0
         assert drv.cursor_pos() == home, "the user's cursor must come back"
+        assert not ex & 0x20, "the bar must not stay click-through"
+        # (the click activated the target, which the test made topmost too, so it may now be
+        # above the bar; a normal app window never is. Close it to check the bar itself.)
+        target.hide()
+        for _ in range(10):
+            app.processEvents()
+            time.sleep(0.02)
         assert winutil.own_window_at(cx, cy, [bar_hwnd]) == bar_hwnd, "the bar must take clicks again afterwards"
         assert bar.isVisible()
     finally:
