@@ -211,6 +211,8 @@ class SettingsWindow(QWidget):
         self._load_voices()
 
         # control & safety
+        self.bg_pointer = Toggle(s.background_pointer)
+        self.bg_pointer.toggled.connect(lambda v: self._set("background_pointer", v))
         self.return_cursor = Toggle(s.return_cursor)
         self.return_cursor.toggled.connect(lambda v: self._set("return_cursor", v))
         self.pause = Toggle(s.pause_on_user_input)
@@ -233,6 +235,7 @@ class SettingsWindow(QWidget):
         section("control", tr("st.control"), [
             row(tr("ob.look.hotkey"), hotkey_view(s.hotkey_summon), tr("ob.look.hotkey_desc")),
             row(tr("ob.safe.pause"), self.pause, tr("ob.safe.pause_desc")),
+            row(tr("st.bg_pointer"), self.bg_pointer, tr("st.bg_pointer_desc")),
             row(tr("st.return_cursor"), self.return_cursor, tr("st.return_cursor_desc")),
             row(tr("ob.safe.confirm"), self.confirm, tr("ob.safe.confirm_desc")),
             row("UI Automation", self.ui_auto),

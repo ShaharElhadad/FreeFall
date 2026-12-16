@@ -123,6 +123,8 @@
  "speed.fastest": "En hızlı",
  "st.about": "Hakkında",
  "st.ai": "Yapay zekâ",
+ "st.bg_pointer": "Kendi faresi",
+ "st.bg_pointer_desc": "Destekleyen uygulamalarda imlecini hiç oynatmadan tıklar ve çizer",
  "st.control": "Kontrol ve güvenlik",
  "st.el_key": "ElevenLabs anahtarı",
  "st.el_key_desc": "Konuşma tanıma ve doğal sesli yanıtlar için",

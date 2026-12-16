@@ -350,6 +350,15 @@ WEB_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>FreeFall W
 <label>Email <input id="email" type="email"></label>
 <button onclick="document.getElementById('out').textContent='Thanks, '+document.getElementById('email').value">Send</button>
 <p id="out"></p>
+<canvas id="pad" role="button" aria-label="Drawing pad" width="400" height="200" style="border:1px solid #888"></canvas>
+<p id="ink">ink 0</p>
+<script>
+let down = false, n = 0;
+const pad = document.getElementById('pad');
+pad.addEventListener('pointerdown', () => { down = true; });
+pad.addEventListener('pointermove', () => { if (down) { n++; document.getElementById('ink').textContent = 'ink ' + n; } });
+window.addEventListener('pointerup', () => { down = false; document.getElementById('ink').textContent = 'ink ' + n + ' done'; });
+</script>
 <div style="height:3000px"></div>
 <h2>Far away</h2>
 <a href="#docs" id="docs">Docs</a>
@@ -455,5 +464,94 @@ def test_read_and_fill_a_real_web_page(tmp_path):
         assert "Fill in your email" in body
         docs = find("link", "Docs")
         insp.act(docs, "scroll_into_view")
+    finally:
+        proc.kill()
+
+
+def test_agent_clicks_and_draws_in_chrome_without_the_users_cursor(tmp_path):
+    """Two mice: the agent clicks a button and draws on a canvas in a real Chrome
+    by sending messages to the window, while the user's cursor stays where it is."""
+    import ctypes
+    import re
+    import subprocess
+    import time
+
+    from freefall import winutil
+    from freefall.actions import Action
+    from freefall.executor import Executor
+    from freefall.screen import ScreenCapturer
+    from freefall.speed import get_speed
+    from freefall.uia import make_inspector
+    from freefall.winput import WindowsInputDriver
+
+    winutil.set_dpi_awareness()
+    exe = _browser()
+    if not exe:
+        pytest.skip("no Chrome or Edge on this machine")
+    page = tmp_path / "page.html"
+    page.write_text(WEB_PAGE, encoding="utf-8")
+    proc = subprocess.Popen([exe, f"--user-data-dir={tmp_path / 'profile'}", "--no-first-run",
+                             "--no-default-browser-check", "--new-window", page.as_uri()])
+    try:
+        hwnd = _find_window("FreeFall Web Test")
+        assert hwnd
+        # on top of the desktop, as a window the user is looking at would be
+        ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        insp = make_inspector()
+        text = ""
+        for _ in range(40):
+            text = insp.read_page(hwnd, "interactive")
+            if "Drawing pad" in text:
+                break
+            time.sleep(0.5)
+
+        def element(role, name):
+            m = re.search(rf"#(\d+) {role} \"{name}", text)
+            assert m, (role, name, text)
+            return insp.get(int(m.group(1)))
+
+        email, send, pad = element("edit", "Email"), element("button", "Send"), element("button", "Drawing pad")
+        insp.act(email.id, "set_value", "dana@example.com")
+
+        drv = WindowsInputDriver()
+        ex = Executor(drv, ScreenCapturer(1))
+        ex.speed = get_speed("fast")
+        ex.screenshot()
+        home = (5, 5)
+        drv.move(*home)
+        moves = []
+        stop = [False]
+
+        def watch():  # record every cursor position while the agent works
+            while not stop[0]:
+                moves.append(drv.cursor_pos())
+                time.sleep(0.002)
+
+        import threading
+
+        w = threading.Thread(target=watch)
+        w.start()
+        try:
+            r = ex.run(Action("click", *ex.geometry.to_model(*send.center)))
+            assert r.ok and ex.last_background, "Chrome should take the click in the background"
+            l, t, r_, b = pad.rect
+            to = ex.geometry.to_model
+            stroke = [to(l + 40 + i * 30, t + 50 + (i % 2) * 60) for i in range(10)]
+            r = ex.run(Action("path", strokes=[stroke], closed=[False]))
+            assert r.ok
+        finally:
+            stop[0] = True
+            w.join()
+        done = ""
+        for _ in range(20):
+            done = insp.read_page(hwnd, "all")
+            if "Thanks, dana@example.com" in done and "done" in done:
+                break
+            time.sleep(0.2)
+        ink = re.search(r"ink (\d+)", done)
+        print(f"\ncursor positions seen: {sorted(set(moves))}; page: {ink.group(0) if ink else '?'}")
+        assert set(moves) == {home}, "the user's cursor must never move"
+        assert "Thanks, dana@example.com" in done, "the background click should press Send"
+        assert ink and int(ink.group(1)) >= 5 and "done" in done, "the background stroke should draw on the canvas"
     finally:
         proc.kill()

@@ -151,9 +151,9 @@ def test_settings_apply_live(app, tmp_path, monkeypatch):
     w.theme.changed.emit("dark")
     w.theme.set_value("dark")
     w._set("theme", "dark")
-    w.pause.setChecked(False)
+    w.pause.setChecked(True)
     assert "theme" in changes and "pause_on_user_input" in changes
-    assert s.theme == "dark" and s.pause_on_user_input is False
+    assert s.theme == "dark" and s.pause_on_user_input is True
     theme.manager().set_setting("light")
 
 

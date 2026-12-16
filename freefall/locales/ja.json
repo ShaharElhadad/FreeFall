@@ -123,6 +123,8 @@
  "speed.fastest": "最速",
  "st.about": "このアプリについて",
  "st.ai": "AI",
+ "st.bg_pointer": "専用のマウス",
+ "st.bg_pointer_desc": "対応アプリでは、あなたのカーソルを動かさずにクリック・描画します",
  "st.control": "操作と安全",
  "st.el_key": "ElevenLabs キー",
  "st.el_key_desc": "音声認識と自然な音声での返答に使います",

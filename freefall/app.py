@@ -81,6 +81,7 @@ class Controller(QObject):
         self.hooks.takeover_enabled = settings.pause_on_user_input
         self.executor.block_user_mouse = self.hooks.block_mouse
         self.executor.return_cursor = settings.return_cursor
+        self.executor.background_pointer = settings.background_pointer
         self.session.browser_text_first = settings.browser_text_first
         self._return_focus_to = 0
         self._own_hwnds: list[int] = []
@@ -418,6 +419,8 @@ class Controller(QObject):
             self.hooks.takeover_enabled = s.pause_on_user_input
         elif key == "return_cursor":
             self.executor.return_cursor = s.return_cursor
+        elif key == "background_pointer":
+            self.executor.background_pointer = s.background_pointer
         elif key == "browser_text_first":
             self.session.browser_text_first = s.browser_text_first
         elif key == "speed":

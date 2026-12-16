@@ -66,6 +66,11 @@ class Executor:
         self._home: Optional[tuple[int, int]] = None  # the user's cursor position
         self._agent_at: Optional[tuple[int, int]] = None  # where the agent left the cursor
         self._held = False  # the agent holds a mouse button between actions
+        # Background input: click, drag and draw by sending mouse messages straight
+        # to the target window, so the user's cursor never moves (apps that allow it).
+        self.background_pointer = True
+        self.target_hwnd = 0  # the top-level window the agent works in
+        self.last_background = False  # whether the latest pointer action went in the background
 
     @contextmanager
     def _pointer(self, *points, keep_cursor: bool = False):
@@ -73,6 +78,10 @@ class Executor:
         off, and the cursor returned to the user afterwards (unless the agent
         still needs it there: hovering or a held button)."""
         d = self.driver
+        if points:
+            root = winutil.window_at(*points[0])[1]
+            if root and root not in self.own_windows():
+                self.target_hwnd = root
         cur = d.cursor_pos()
         if self._home is None or cur != self._agent_at:
             self._home = cur  # the cursor is where the user put it
@@ -89,6 +98,61 @@ class Executor:
                 self._agent_at = d.cursor_pos()
             self.block_user_mouse(False)
 
+    def _background_target(self, px: int, py: int) -> int:
+        """The window to post mouse messages to at (px, py), or 0 to use the real cursor."""
+        if not self.background_pointer or self._held:
+            return 0
+        child, root = winutil.window_at(px, py)
+        if not child or root in self.own_windows() or not winutil.accepts_background_input(root):
+            return 0
+        self.target_hwnd = root
+        return child
+
+    def _post_click(self, hwnd: int, px: int, py: int, button: str, count: int) -> None:
+        W = winutil
+        down, up, mk = ((W.WM_RBUTTONDOWN, W.WM_RBUTTONUP, W.MK_RBUTTON) if button == "right"
+                        else (W.WM_LBUTTONDOWN, W.WM_LBUTTONUP, W.MK_LBUTTON))
+        W.post_mouse(hwnd, W.WM_MOUSEMOVE, px, py, 0)
+        time.sleep(0.01)
+        for i in range(count):
+            msg = W.WM_LBUTTONDBLCLK if (i == 1 and button == "left") else down
+            W.post_mouse(hwnd, msg, px, py, mk)
+            W.post_mouse(hwnd, up, px, py, 0)
+            time.sleep(0.01)
+        time.sleep(0.03)  # let the app handle them before the next action
+
+    def _post_stroke(self, hwnd: int, pts: list[tuple[int, int]]) -> None:
+        W = winutil
+        W.post_mouse(hwnd, W.WM_MOUSEMOVE, *pts[0], 0)
+        W.post_mouse(hwnd, W.WM_LBUTTONDOWN, *pts[0], W.MK_LBUTTON)
+        time.sleep(0.012)
+        for j, p in enumerate(pts[1:], 1):
+            W.post_mouse(hwnd, W.WM_MOUSEMOVE, *p, W.MK_LBUTTON)
+            if j % 3 == 0:
+                time.sleep(0.002)  # let the app sample the movement
+        W.post_mouse(hwnd, W.WM_LBUTTONUP, *pts[-1], 0)
+        time.sleep(0.012)
+
+    @contextmanager
+    def _keyboard_focus(self):
+        """Keys go to the active window. If the user has moved to another window
+        while the agent works, the agent's window gets the keys for this moment
+        (the user's keyboard held off), then the user's window is active again."""
+        fg = self.foreground().hwnd
+        target = self.target_hwnd
+        if not target or not fg or fg == target or target in self.own_windows():
+            yield
+            return
+        self.block_user_mouse(True)
+        try:
+            winutil.activate(target)
+            time.sleep(0.05)
+            yield
+        finally:
+            time.sleep(0.03)
+            winutil.activate(fg)
+            self.block_user_mouse(False)
+
     def release_pointer(self) -> None:
         """End of a task: give the cursor back if the agent still had it."""
         if self._home is not None and self.return_cursor and not self._held:
@@ -99,6 +163,7 @@ class Executor:
                 pass
         self._home = self._agent_at = None
         self._held = False
+        self.target_hwnd = 0
 
     # -- screenshots ---------------------------------------------------------
 
@@ -208,6 +273,15 @@ class Executor:
                 self._held = True
             elif k == "mouse_up":
                 self._held = False
+            if k in ("click", "double_click", "triple_click") and not a.modifiers and a.has_point:
+                with winutil.pass_clicks_through(self.own_windows(), (px, py)):
+                    target = self._background_target(px, py)
+                    if target:
+                        count = {"click": 1, "double_click": 2, "triple_click": 3}[k]
+                        self._post_click(target, px, py, a.button, count)
+                        self.last_background = True
+                        return ActionResult(True)
+            self.last_background = False
             with self._pointer((px, py), keep_cursor=k in ("move", "mouse_down")):
                 if a.has_point:
                     d.move(px, py)
@@ -253,6 +327,14 @@ class Executor:
                     d.button("left", False)
                 self.on_point(*pts[-1], "drop")
 
+            if not a.modifiers:
+                with winutil.pass_clicks_through(self.own_windows(), pts[0]):
+                    target = self._background_target(*pts[0])
+                    if target:
+                        dense = densify(pts, max_step=6.0)
+                        self._post_stroke(target, dense)
+                        self.on_point(*pts[-1], "drop")
+                        return ActionResult(True)
             with self._pointer(pts[0], pts[-1]):
                 self._with_mods(a.modifiers, do_drag)
             return ActionResult(True)
@@ -270,24 +352,13 @@ class Executor:
                                            "space, up/down/left/right, home, end, pageup, pagedown, f1-f24, "
                                            "win, ctrl, alt, shift, or a single character; combine with +.")
             mods, key = seq[0]
-            if k == "key":
-                for _ in range(min(max(a.repeat, 1), 100)):
-                    for mods, key in seq:
-                        d.press_combo(mods, key, 1)
-            else:
-                held = mods + ([key] if key else [])
-                for h in held:
-                    d.key(h, True)
-                try:
-                    time.sleep(min(max(a.duration, 0.0), 10.0))
-                finally:
-                    for h in reversed(held):
-                        d.key(h, False)
-            return ActionResult(True)
+            with self._keyboard_focus():
+                return self._press(a, k, seq, mods, key)
 
         if k == "type":
             assert self.speed is not None
-            d.type_text(a.text or "", self.speed.type_chunk_delay)
+            with self._keyboard_focus():
+                d.type_text(a.text or "", self.speed.type_chunk_delay)
             return ActionResult(True)
 
         if k == "path":
@@ -297,17 +368,37 @@ class Executor:
             return self._element(a)
 
         if k == "paste":
-            return self._paste(a.text or "")
+            with self._keyboard_focus():
+                return self._paste(a.text or "")
 
+        return self._more(a)
+
+    def _press(self, a: Action, k: str, seq, mods, key) -> ActionResult:
+        d = self.driver
+        if k == "key":
+            for _ in range(min(max(a.repeat, 1), 100)):
+                for m, kk in seq:
+                    d.press_combo(m, kk, 1)
+        else:
+            held = mods + ([key] if key else [])
+            for h in held:
+                d.key(h, True)
+            try:
+                time.sleep(min(max(a.duration, 0.0), 10.0))
+            finally:
+                for h in reversed(held):
+                    d.key(h, False)
+        return ActionResult(True)
+
+    def _more(self, a: Action) -> ActionResult:
+        k = a.kind
         if k == "trace":
             return self._trace(a)
-
         if k == "navigate":
-            return self._navigate(a.text or "")
-
+            with self._keyboard_focus():
+                return self._navigate(a.text or "")
         if k == "shape":
             return self._draw_shape(a)
-
         return ActionResult(False, f"Unsupported action: {k}")
 
     # -- web pages -------------------------------------------------------------------
@@ -451,6 +542,19 @@ class Executor:
         self.on_point(*screen_strokes[0][0], "draw")
         drawn = 0
         ends = [st[0] for st in screen_strokes] + [st[-1] for st in screen_strokes]
+        if not a.modifiers:
+            with winutil.pass_clicks_through(self.own_windows(), screen_strokes[0][0]):
+                target = self._background_target(*screen_strokes[0][0])
+                if target:
+                    drawn = 0
+                    for stroke in screen_strokes:
+                        if self.should_abort():
+                            break
+                        self._post_stroke(target, stroke)
+                        drawn += 1
+                    if drawn < len(screen_strokes):
+                        return ActionResult(False, f"Stopped after {drawn} of {len(screen_strokes)} strokes.")
+                    return ActionResult(True, f"Drew {drawn} stroke{'s' if drawn != 1 else ''}.")
         with self._pointer(*ends):
             for m in a.modifiers:
                 d.key(m, True)

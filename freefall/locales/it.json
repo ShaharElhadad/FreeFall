@@ -123,6 +123,8 @@
  "speed.fastest": "Velocissima",
  "st.about": "Info",
  "st.ai": "IA",
+ "st.bg_pointer": "Mouse tutto suo",
+ "st.bg_pointer_desc": "Clicca e disegna senza muovere il tuo cursore, nelle app che lo consentono",
  "st.control": "Controllo e sicurezza",
  "st.el_key": "Chiave ElevenLabs",
  "st.el_key_desc": "Per il riconoscimento vocale e risposte dal suono naturale",

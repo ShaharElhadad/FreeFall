@@ -123,6 +123,8 @@
  "speed.fastest": "最快",
  "st.about": "关于",
  "st.ai": "AI",
+ "st.bg_pointer": "独立鼠标",
+ "st.bg_pointer_desc": "在支持的应用中点击和绘图，不移动你的光标",
  "st.control": "控制与安全",
  "st.el_key": "ElevenLabs 密钥",
  "st.el_key_desc": "用于语音识别和自然的语音回复",

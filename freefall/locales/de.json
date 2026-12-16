@@ -123,6 +123,8 @@
  "speed.fastest": "Am schnellsten",
  "st.about": "Info",
  "st.ai": "KI",
+ "st.bg_pointer": "Eigene Maus",
+ "st.bg_pointer_desc": "Klickt und zeichnet, ohne deinen Mauszeiger zu bewegen, wo die App es erlaubt",
  "st.control": "Kontrolle & Sicherheit",
  "st.el_key": "ElevenLabs-Schlüssel",
  "st.el_key_desc": "Für Spracherkennung und natürlich klingende Antworten",

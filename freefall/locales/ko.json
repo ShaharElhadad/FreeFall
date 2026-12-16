@@ -123,6 +123,8 @@
  "speed.fastest": "가장 빠르게",
  "st.about": "정보",
  "st.ai": "AI",
+ "st.bg_pointer": "전용 마우스",
+ "st.bg_pointer_desc": "지원되는 앱에서는 내 커서를 움직이지 않고 클릭하고 그려요",
  "st.control": "제어 및 안전",
  "st.el_key": "ElevenLabs 키",
  "st.el_key_desc": "음성 인식과 자연스러운 음성 답변에 사용해요",

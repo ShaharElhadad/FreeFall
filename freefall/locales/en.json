@@ -123,6 +123,8 @@
  "speed.fastest": "Fastest",
  "st.about": "About",
  "st.ai": "AI",
+ "st.bg_pointer": "Its own mouse",
+ "st.bg_pointer_desc": "Clicks and draws without moving your cursor, in apps that allow it",
  "st.control": "Control & safety",
  "st.el_key": "ElevenLabs key",
  "st.el_key_desc": "For speech recognition and natural-sounding replies",

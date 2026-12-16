@@ -121,6 +121,10 @@ class Hooks:
 
         @HOOKPROC
         def kb_proc(n_code, w_param, l_param):
+            if n_code == 0 and self.mouse_blocked:
+                k = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                if not (k.flags & LLKHF_INJECTED) and k.vkCode != VK_ESCAPE:
+                    return 1  # the agent is typing into its window this instant
             if n_code == 0 and self.armed and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
                 k = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
                 if not (k.flags & LLKHF_INJECTED):

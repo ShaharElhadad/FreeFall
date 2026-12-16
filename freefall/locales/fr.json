@@ -123,6 +123,8 @@
  "speed.fastest": "Maximale",
  "st.about": "À propos",
  "st.ai": "IA",
+ "st.bg_pointer": "Sa propre souris",
+ "st.bg_pointer_desc": "Clique et dessine sans bouger votre curseur, dans les apps compatibles",
  "st.control": "Contrôle et sécurité",
  "st.el_key": "Clé ElevenLabs",
  "st.el_key_desc": "Pour la reconnaissance vocale et des réponses naturelles",
