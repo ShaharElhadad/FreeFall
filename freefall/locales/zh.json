@@ -1,4 +1,7 @@
 {
+ "agents.connect": "连接到我的 AI 智能体",
+ "agents.lead": "你的 AI 智能体现在可以通过 FreeFall 操作这台电脑。",
+ "agents.title": "FreeFall · AI 智能体",
  "chip.now": "现在",
  "confirm.chip": "需要你确认",
  "confirm.deny": "暂不",

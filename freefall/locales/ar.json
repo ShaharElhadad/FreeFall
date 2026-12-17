@@ -1,4 +1,7 @@
 {
+ "agents.connect": "الربط بوكلاء الذكاء الاصطناعي",
+ "agents.lead": "يمكن لوكلاء الذكاء الاصطناعي الآن استخدام FreeFall لتشغيل هذا الحاسوب.",
+ "agents.title": "FreeFall · وكلاء الذكاء الاصطناعي",
  "chip.now": "الآن",
  "confirm.chip": "بانتظار موافقتك",
  "confirm.deny": "ليس الآن",

@@ -1,4 +1,7 @@
 {
+ "agents.connect": "חיבור לסוכני ה-AI שלי",
+ "agents.lead": "סוכני ה-AI שלך יכולים עכשיו להשתמש ב-FreeFall כדי להפעיל את המחשב.",
+ "agents.title": "FreeFall · סוכני AI",
  "chip.now": "עכשיו",
  "confirm.chip": "ממתין לאישור",
  "confirm.deny": "לא עכשיו",

@@ -1,4 +1,7 @@
 {
+ "agents.connect": "내 AI 에이전트에 연결",
+ "agents.lead": "이제 AI 에이전트가 FreeFall로 이 컴퓨터를 조작할 수 있어요.",
+ "agents.title": "FreeFall · AI 에이전트",
  "chip.now": "지금",
  "confirm.chip": "확인 필요",
  "confirm.deny": "나중에",

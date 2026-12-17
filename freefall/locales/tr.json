@@ -1,4 +1,7 @@
 {
+ "agents.connect": "AI ajanlarıma bağla",
+ "agents.lead": "AI ajanların artık bu bilgisayarı FreeFall ile kullanabilir.",
+ "agents.title": "FreeFall · AI ajanları",
  "chip.now": "Şimdi",
  "confirm.chip": "Onayın gerekiyor",
  "confirm.deny": "Şimdi değil",

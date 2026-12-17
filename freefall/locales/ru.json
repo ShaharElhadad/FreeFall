@@ -1,4 +1,7 @@
 {
+ "agents.connect": "Подключить к моим ИИ-агентам",
+ "agents.lead": "Теперь ваши ИИ-агенты могут управлять компьютером через FreeFall.",
+ "agents.title": "FreeFall · ИИ-агенты",
  "chip.now": "Сейчас",
  "confirm.chip": "Нужно согласие",
  "confirm.deny": "Не сейчас",

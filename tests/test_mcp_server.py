@@ -90,3 +90,137 @@ def test_draw_shape_from_svg(executor):
                                                       "svg": "<svg viewBox='0 0 10 10'><circle cx='5' cy='5' r='4'/></svg>"})])
     assert not results[0].is_error and "Drew shape" in text(results[0])
     assert executor.driver.events.count(("button", "left", True)) == 1
+
+
+# ------------------------------------------------- the simple way: by name
+
+
+from freefall.uia import Inspector, UIElement  # noqa: E402
+
+
+class FakeApp(Inspector):
+    available = True
+
+    def __init__(self, browser=False):
+        super().__init__()
+        self.browser = browser
+        self.acted = []
+        self.elements = {}
+
+    def _fill(self):
+        self.elements = {
+            1: UIElement(1, "edit", "Email", (100, 100, 400, 130)),
+            2: UIElement(2, "button", "Send message", (100, 200, 200, 240)),
+            3: UIElement(3, "button", "Send", (300, 200, 400, 240)),
+            4: UIElement(4, "edit", "Password", (100, 300, 400, 330), password=True),
+        }
+
+    def snapshot(self, hwnd, query="", include_text=False, bounds=None):
+        self._fill()
+        return list(self.elements.values())
+
+    def read_page(self, hwnd, mode="interactive", query="", limit_chars=12000):
+        self._fill()
+        return 'Page "Contact" https://x.example\n#1 edit "Email"\n#3 button "Send"'
+
+    def current_rect(self, element_id):
+        return self.elements[element_id].rect
+
+    def act(self, element_id, action, value=None):
+        self.acted.append((element_id, action))
+        return "ok"
+
+
+def app_desktop(executor, browser=False):
+    executor._inspector = FakeApp(browser)
+    d = make(executor)
+    proc = "chrome.exe" if browser else "app.exe"
+    executor.foreground = lambda: ForegroundInfo(1, "Contact", proc)
+    return d
+
+
+def test_rank_prefers_the_exact_name():
+    from freefall.mcp_server import rank
+
+    els = [UIElement(1, "button", "Send message", (0, 0, 1, 1)), UIElement(2, "button", "Send", (0, 0, 1, 1)),
+           UIElement(3, "link", "Resend", (0, 0, 1, 1))]
+    assert [e.id for e in rank(els, "send")] == [2, 1, 3]
+    assert rank(els, "cancel") == []
+
+
+def test_click_and_type_by_name(executor):
+    d = app_desktop(executor)
+    results, _ = run(d, [
+        ("click", {"target": "send"}),
+        ("type_text", {"text": "dana@example.com", "into": "email"}),
+    ])
+    clicked, typed = results
+    assert not clicked.is_error and 'button "Send"' in text(clicked)
+    assert not typed.is_error and 'edit "Email"' in text(typed)
+    ev = executor.driver.events
+    assert ("type", "dana@example.com") in ev and ("key", "a", True) in ev
+
+
+def test_unknown_name_lists_what_is_there(executor):
+    results, _ = run(app_desktop(executor), [("click", {"target": "Checkout"})])
+    assert results[0].is_error and "'Send'" in text(results[0])
+
+
+def test_refuses_to_type_a_password(executor):
+    results, _ = run(app_desktop(executor), [("type_text", {"text": "x", "into": "Password"})])
+    assert results[0].is_error and "password" in text(results[0]).lower()
+
+
+def test_read_and_auto_observe_in_a_browser(executor):
+    d = app_desktop(executor, browser=True)
+    results, _ = run(d, [("read", {}), ("click", {"target": "Send"})])
+    page, clicked = results
+    assert "Contact" in text(page) and '#3 button "Send"' in text(page)
+    assert 'Page "Contact"' in text(clicked)  # the page came back after the click, no extra call
+
+
+# ---------------------------------------------------------------- setup
+
+
+def test_setup_connects_installed_agents_and_keeps_their_settings(tmp_path, monkeypatch):
+    import json as _json
+
+    from freefall import mcp_setup
+
+    home, appdata = tmp_path / "home", tmp_path / "appdata"
+    (home / ".cursor").mkdir(parents=True)
+    (home / ".cursor" / "mcp.json").write_text(_json.dumps({"mcpServers": {"other": {"command": "x"}}}))
+    (appdata / "Code" / "User").mkdir(parents=True)
+    (home / ".codex").mkdir()
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(mcp_setup.shutil, "which", lambda name: None)
+    cmd = ["C:/FreeFall/freefall-mcp.exe"]
+    results = {r.client: r.status for r in mcp_setup.setup(cmd)}
+    assert results["Cursor"] == "added" and results["VS Code"] == "added" and results["Codex"] == "added"
+    assert results["Claude Desktop"] == "missing" and results["Claude Code"] == "missing"
+    cursor = _json.loads((home / ".cursor" / "mcp.json").read_text())
+    assert cursor["mcpServers"]["other"] == {"command": "x"}  # kept
+    assert cursor["mcpServers"]["freefall"] == {"command": cmd[0], "args": []}
+    assert (home / ".cursor" / "mcp.json.bak").exists()
+    vscode = _json.loads((appdata / "Code" / "User" / "mcp.json").read_text())
+    assert vscode["servers"]["freefall"]["type"] == "stdio"
+    assert '[mcp_servers.freefall]' in (home / ".codex" / "config.toml").read_text()
+    again = {r.client: r.status for r in mcp_setup.setup(cmd)}
+    assert again["Cursor"] == again["VS Code"] == again["Codex"] == "already"
+    assert "Cursor: connected" in mcp_setup.report(mcp_setup.setup(cmd)).replace("already connected", "connected")
+
+
+def test_setup_with_claude_code_cli(monkeypatch):
+    from freefall import mcp_setup
+
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args)
+        return type("R", (), {"returncode": 1 if args[1:3] == ["mcp", "get"] else 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(mcp_setup.shutil, "which", lambda name: "/bin/claude" if name == "claude" else None)
+    r = mcp_setup.claude_code(["freefall-mcp"], run=fake_run)
+    assert r.status == "added"
+    assert calls[-1] == ["/bin/claude", "mcp", "add", "--scope", "user", "freefall", "--", "freefall-mcp"]

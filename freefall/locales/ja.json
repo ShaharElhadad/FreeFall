@@ -1,4 +1,7 @@
 {
+ "agents.connect": "AI エージェントに接続",
+ "agents.lead": "AI エージェントが FreeFall でこのパソコンを操作できるようになりました。",
+ "agents.title": "FreeFall · AI エージェント",
  "chip.now": "今",
  "confirm.chip": "確認待ち",
  "confirm.deny": "今はしない",

@@ -168,6 +168,7 @@ class Controller(QObject):
         menu.addAction(QAction(tr("tray.logs"), menu, triggered=self._open_logs))
         menu.addAction(QAction(tr("tray.selftest"), menu, triggered=self.run_selftest))
         menu.addAction(QAction(tr("upd.check"), menu, triggered=lambda: self.check_updates(True)))
+        menu.addAction(QAction(tr("agents.connect"), menu, triggered=self.connect_agents))
         menu.addSeparator()
         menu.addAction(QAction(tr("tray.quit"), menu, triggered=self.quit))
         self.tray.setContextMenu(menu)
@@ -578,6 +579,20 @@ class Controller(QObject):
         QMessageBox.information(None, tr("upd.title"), tr("upd.source_done"))
         QProcess.startDetached(sys.executable, ["-m", "freefall"], repo)
         self.quit()
+
+    def connect_agents(self) -> None:
+        """Add FreeFall to the MCP settings of the AI agents installed here."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from .mcp_setup import report, setup
+
+        try:
+            text = report(setup())
+        except Exception as e:
+            text = f"{type(e).__name__}: {e}"
+        box = QMessageBox(QMessageBox.Information, tr("agents.title"), tr("agents.lead") + "\n\n" + text)
+        box.setLayoutDirection(Qt.LeftToRight)
+        box.exec()
 
     def _offer_restart(self) -> None:
         from PySide6.QtWidgets import QMessageBox

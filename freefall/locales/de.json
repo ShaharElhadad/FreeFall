@@ -1,4 +1,7 @@
 {
+ "agents.connect": "Mit meinen KI-Agenten verbinden",
+ "agents.lead": "Deine KI-Agenten können diesen Computer jetzt über FreeFall bedienen.",
+ "agents.title": "FreeFall · KI-Agenten",
  "chip.now": "Jetzt",
  "confirm.chip": "Braucht dein OK",
  "confirm.deny": "Nicht jetzt",

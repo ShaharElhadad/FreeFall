@@ -1,4 +1,7 @@
 {
+ "agents.connect": "Conectar con mis agentes de IA",
+ "agents.lead": "Tus agentes de IA ya pueden usar FreeFall para manejar este equipo.",
+ "agents.title": "FreeFall · Agentes de IA",
  "chip.now": "Ahora",
  "confirm.chip": "Necesita tu OK",
  "confirm.deny": "Ahora no",

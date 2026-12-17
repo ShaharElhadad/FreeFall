@@ -583,3 +583,53 @@ def test_mcp_server_over_stdio_like_an_agent_client():
     assert {"screenshot", "click", "read_page", "draw_shape"} <= names
     assert [b.type for b in shot.content] == ["text", "image"] and not shot.is_error
     assert "Open windows" in wins.content[0].text
+
+
+def test_agent_works_by_names_in_chrome(tmp_path):
+    """The simple way through MCP: type into "Email" and click "Send" by name, then read."""
+    import asyncio
+    import ctypes
+    import subprocess
+
+    from mcp.client import Client
+
+    from freefall import winutil
+    from freefall.config import Settings
+    from freefall.mcp_server import Desktop, build_server
+
+    winutil.set_dpi_awareness()
+    exe = _browser()
+    if not exe:
+        pytest.skip("no Chrome or Edge on this machine")
+    page = tmp_path / "page.html"
+    page.write_text(WEB_PAGE, encoding="utf-8")
+    proc = subprocess.Popen([exe, f"--user-data-dir={tmp_path / 'profile'}", "--no-first-run",
+                             "--no-default-browser-check", "--new-window", page.as_uri()])
+    try:
+        hwnd = _find_window("FreeFall Web Test")
+        assert hwnd
+        ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        winutil.activate(hwnd)
+        s = Settings()
+        s.keep_action_log = False
+        desktop = Desktop(s)
+
+        async def go():
+            async with Client(build_server(desktop)) as c:
+                first = await c.call_tool("read", {})
+                for _ in range(20):
+                    if "Email" in first.content[0].text:
+                        break
+                    await asyncio.sleep(0.5)
+                    first = await c.call_tool("read", {})
+                typed = await c.call_tool("type_text", {"text": "dana@example.com", "into": "Email"})
+                clicked = await c.call_tool("click", {"target": "Send"})
+                return first, typed, clicked
+
+        first, typed, clicked = asyncio.run(go())
+        texts = [" ".join(b.text for b in r.content if b.type == "text") for r in (first, typed, clicked)]
+        print("\n--- read ---\n" + texts[0][:600] + "\n--- click ---\n" + texts[2][:600])
+        assert not typed.is_error and not clicked.is_error, texts
+        assert "Thanks, dana@example.com" in texts[2], "the page after the click should come back as text"
+    finally:
+        proc.kill()

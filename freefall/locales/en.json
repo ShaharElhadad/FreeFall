@@ -1,4 +1,7 @@
 {
+ "agents.connect": "Connect to my AI agents",
+ "agents.lead": "Your AI agents can now use FreeFall to operate this computer.",
+ "agents.title": "FreeFall · AI agents",
  "chip.now": "Now",
  "confirm.chip": "Needs your OK",
  "confirm.deny": "Not now",
