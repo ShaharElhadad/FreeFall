@@ -125,6 +125,13 @@ class RecordingDriver(InputDriver):
 def default_driver() -> InputDriver:
     if sys.platform == "win32":
         return WindowsInputDriver()
+    if sys.platform == "darwin":
+        try:
+            from .mac.input import MacInputDriver
+
+            return MacInputDriver()
+        except ImportError:
+            pass
     return RecordingDriver()
 
 

@@ -367,7 +367,8 @@ def build_server(desktop: Desktop):
         repeat: Annotated[int, Field(ge=1, le=100)] = 1,
         observe: Observe = "auto",
     ) -> list:
-        """Press keys. The modifier is ctrl (not cmd); win opens the Start menu."""
+        """Press keys. Windows: the modifier is ctrl and win opens the Start menu. macOS: the
+        modifier is cmd (cmd+space opens Spotlight)."""
         return await call("press", lambda: d.act(Action("key", combo=keys, repeat=repeat), observe))
 
     @server.tool()

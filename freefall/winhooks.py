@@ -64,12 +64,24 @@ class Hooks:
             self._block_until = 0.0
 
     def start(self) -> None:
+        if sys.platform == "darwin":
+            from .mac.hooks import run_tap
+
+            self._thread = threading.Thread(target=run_tap, args=(self,), name="freefall-hooks", daemon=True)
+            self._thread.start()
+            return
         if sys.platform != "win32":
             return
         self._thread = threading.Thread(target=self._run, name="freefall-hooks", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        loop = getattr(self, "_mac_loop", None)
+        if loop is not None:
+            import Quartz
+
+            Quartz.CFRunLoopStop(loop)
+            return
         if sys.platform == "win32" and self._thread_id:
             import ctypes
 

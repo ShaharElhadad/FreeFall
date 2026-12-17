@@ -52,7 +52,15 @@ from PySide6.QtWidgets import (
 )
 
 from . import winutil
-from .agent.base import Backend, CallResult, StepResult, ToolCall, custom_tool_to_action, system_prompt
+from .agent.base import (
+    Backend,
+    CallResult,
+    StepResult,
+    ToolCall,
+    current_os,
+    custom_tool_to_action,
+    system_prompt,
+)
 from .actions import Action
 from .config import Settings, app_dir, get_api_key
 from .executor import Executor
@@ -779,7 +787,7 @@ def run_benchmark(cfg: BenchConfig) -> int:
     def factory() -> Backend:
         if cfg.scripted:
             return ScriptedPlayer(window, executor, task_ref)
-        prompt = system_prompt(os_name="Windows", confirm=False, auto_screenshot=True)
+        prompt = system_prompt(os_name=current_os(), confirm=False, auto_screenshot=True)
         if settings.provider == "openai":
             from .agent.openai_backend import OpenAIBackend
 

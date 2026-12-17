@@ -39,7 +39,10 @@ ELEMENT_ACTIONS = ("click", "double_click", "right_click", "invoke", "focus", "s
                    "toggle", "select", "expand", "collapse", "scroll_into_view")
 
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
-            "arc.exe", "iexplore.exe", "chromium.exe", "thorium.exe", "librewolf.exe", "waterfox.exe"}
+            "arc.exe", "iexplore.exe", "chromium.exe", "thorium.exe", "librewolf.exe", "waterfox.exe",
+            # macOS executables
+            "safari", "google chrome", "firefox", "microsoft edge", "arc", "brave browser", "opera", "vivaldi",
+            "chromium", "zen"}
 
 
 def is_browser(process: str) -> bool:
@@ -151,7 +154,18 @@ def make_inspector() -> Inspector:
         except Exception as e:  # e.g. comtypes missing or UIA blocked
             last_error = f"{type(e).__name__}: {e}"
             return Inspector()
-    last_error = "UI Automation is only available on Windows"
+    if sys.platform == "darwin":
+        try:
+            from .mac.ax import MacInspector, trusted
+
+            if not trusted():
+                last_error = ("FreeFall needs the Accessibility permission (System Settings, Privacy & "
+                              "Security, Accessibility)")
+            return MacInspector()
+        except Exception as e:
+            last_error = f"{type(e).__name__}: {e}"
+            return Inspector()
+    last_error = "UI Automation is only available on Windows and macOS"
     return Inspector()
 
 

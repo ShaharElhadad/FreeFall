@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import winutil
 from .actionlog import ActionLog
-from .agent.base import Backend, system_prompt
+from .agent.base import Backend, current_os, system_prompt
 from .config import Settings, app_dir, get_api_key
 from .executor import Executor
 from .screen import ScreenCapturer
@@ -102,7 +102,7 @@ class Controller(QObject):
     def _make_backend(self) -> Backend:
         s = self.settings
         prompt = system_prompt(
-            os_name="Windows",
+            os_name=current_os(),
             confirm=s.confirm_sensitive_actions,
             auto_screenshot=s.attach_screenshot_after_actions,
         )

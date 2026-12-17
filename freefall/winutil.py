@@ -240,24 +240,37 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
                 user32.AttachThreadInput(cur, fg_thread, False)
 
 else:
+    IS_MAC = sys.platform == "darwin"
 
     def set_dpi_awareness() -> None:
         pass
 
     def foreground() -> ForegroundInfo:
+        if IS_MAC:
+            try:
+                from .mac.system import foreground as mac_foreground
+
+                return mac_foreground()
+            except Exception:
+                pass
         return ForegroundInfo(0, "", "")
 
     def exclude_from_capture(hwnd: int, on: bool = True) -> bool:
+        if IS_MAC:
+            from .mac.system import exclude_from_capture as mac_exclude
+
+            return mac_exclude(hwnd, on)
         return False
 
     def display_affinity(hwnd: int) -> int:
         return 0
 
     def is_visible(hwnd: int) -> bool:
-        return False
+        return IS_MAC and bool(hwnd)
 
     def dwm_flush() -> None:
-        pass
+        if IS_MAC:
+            time.sleep(0.02)  # let the window server apply the change
 
     def cloak(hwnd: int, on: bool) -> bool:
         return False
@@ -296,6 +309,13 @@ else:
         return False
 
     def activate(hwnd: int) -> bool:
+        if IS_MAC and hwnd:
+            try:
+                from .mac.system import activate as mac_activate
+
+                return mac_activate(hwnd)
+            except Exception:
+                return False
         return False
 
 
