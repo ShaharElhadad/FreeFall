@@ -445,11 +445,18 @@ def test_read_and_fill_a_real_web_page(tmp_path):
         pytest.skip("no Chrome or Edge on this machine")
     page = tmp_path / "page.html"
     page.write_text(WEB_PAGE, encoding="utf-8")
-    profile = tmp_path / "profile"
-    proc = subprocess.Popen([exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-                             "--disable-features=Translate", "--new-window", page.as_uri()])
+    def launch(n):
+        return subprocess.Popen([exe, f"--user-data-dir={tmp_path / f'profile{n}'}", "--no-first-run",
+                                 "--no-default-browser-check", "--disable-features=Translate", "--new-window",
+                                 page.as_uri()])
+
+    proc = launch(1)
     try:
-        hwnd = _find_window("FreeFall Web Test")
+        hwnd = _find_window("FreeFall Web Test", timeout=30)
+        if not hwnd:  # a hosted runner sometimes starts the browser without a window: start it once more
+            proc.kill()
+            proc = launch(2)
+            hwnd = _find_window("FreeFall Web Test")
         assert hwnd, f"the browser window did not appear; visible windows: {_visible_titles()}"
         insp = make_inspector()
         assert insp.available
