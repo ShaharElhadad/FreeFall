@@ -380,7 +380,18 @@ class Executor:
                         r = self._paste(text)
                         return ActionResult(r.ok, "Typed." if r.ok else r.text)
                     if reader is not None:
-                        d.type_text(text, 0.0, settle=self._settle_on(reader))
+                        # Letter by letter, each checked. Characters outside the basic plane (emoji)
+                        # are pasted: Notepad drops the first UTF-16 half of a typed emoji.
+                        run = ""
+                        for ch in text + "\0":
+                            if ch != "\0" and ord(ch) <= 0xFFFF:
+                                run += ch
+                                continue
+                            if run:
+                                d.type_text(run, 0.0, settle=self._settle_on(reader))
+                                run = ""
+                            if ch != "\0":
+                                self._paste(ch)
                         return ActionResult(True)
             with self._keyboard_focus():
                 d.type_text(text, self.speed.type_chunk_delay)
