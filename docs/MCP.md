@@ -1,12 +1,12 @@
 # FreeFall as an MCP server
 
-FreeFall gives any AI agent eyes and hands on a Windows computer: screenshots, clicks and typing,
+FreeFall gives any AI agent eyes and hands on a Windows, macOS or Linux computer: screenshots, clicks and typing,
 the accessibility tree of apps and web pages, and precise drawing. Your agent's own model does the
 thinking; **FreeFall needs no model and no API key** in this mode.
 
-While an agent works, the screen border glows and the agent's pointer is drawn. **Esc stops it at
-once.** Where an app allows it (Chrome, Edge, Electron apps, Qt apps), the agent clicks and draws
-without moving your mouse.
+**Esc stops the agent at once**, on every system. On Windows the screen border also glows and the
+agent's pointer is drawn while it works, and where an app allows it (Chrome, Edge, Electron apps, Qt
+apps) the agent clicks and draws without moving your mouse.
 
 ## Install
 
@@ -123,6 +123,7 @@ connect over HTTP can use `freefall-mcp --transport streamable-http --port 8765`
 | `draw_shape`, `trace_shape`, `draw_path` | Draw SVG or a traced picture precisely, or freehand strokes |
 | `listen` | Hear the user through the microphone; returns what they said (stops when they pause) |
 | `transcribe` | A recording (voice message, meeting, video) to text, with speakers and timestamps on request |
+| `show_on_screen` | Show the user a speech bubble, an arrow or a circle on the screen (Windows) |
 | `zoom`, `wait` | Read small text; wait for something to load |
 | `list_windows`, `focus_window`, `open` | Find and switch windows; open apps, files and URLs |
 
@@ -131,9 +132,9 @@ Every action returns what changed: by default (`observe="auto"`) the web page as
 
 ## Transcription
 
-`listen` and `transcribe` use FreeFall's speech engines, the first one available: ElevenLabs (also tells
-speakers apart and adds timestamps), OpenAI, or local Whisper. Add a key in FreeFall's settings (Voice),
-or `pip install faster-whisper` for offline transcription. Audio is never stored.
+`listen` and `transcribe` work offline with local Whisper (faster-whisper, installed with FreeFall), no key
+needed. With an ElevenLabs or OpenAI key in FreeFall's settings (Voice) they use that service instead
+(ElevenLabs also tells speakers apart and adds timestamps). Audio is never stored.
 
 ## Safety
 
