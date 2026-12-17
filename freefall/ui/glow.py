@@ -1,8 +1,10 @@
 """A click-through, capture-excluded layer over the screen.
 
-Draws a soft border in the state's colour while the agent is in control, and
-the AI cursor (blue pointer with an attached tag: Figma "Style=Pointer tag")
-wherever it acts.
+Draws a soft border in the state's colour while the agent is in control, the
+AI cursor (blue pointer with an attached tag: Figma "Style=Pointer tag")
+wherever it acts, gliding there at the chosen mouse speed, and the agent's
+on-screen marks: text bubbles, arrows and circles that show or teach without
+clicking anything.
 """
 
 from __future__ import annotations
@@ -46,6 +48,10 @@ class ScreenGlow(QWidget):
         self._dpr = 1.0
         self._t = 0.0
         self._keep_below = None
+        self.travel_s = 0.0  # mouse speed: how long the pointer glides to its next point
+        self._from: tuple[float, float] | None = None
+        self._moved_at = 0.0
+        self.marks: list[dict] = []  # on-screen text, arrows, circles (logical pixels)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
 
@@ -85,8 +91,51 @@ class ScreenGlow(QWidget):
         x = (px - self._phys.left) / self._dpr
         y = (py - self._phys.top) / self._dpr
         label = tr("cursor." + kind) if kind else ""
+        if self._cursor is not None and self.travel_s > 0:
+            self._from = self._pointer_now()
+            self._moved_at = time.monotonic()
+        else:
+            self._from = None
         self._cursor = (x, y, time.monotonic(), label)
         self._show()
+
+    def _pointer_now(self) -> tuple[float, float]:
+        """Where the drawn pointer is this instant (it glides between points)."""
+        x, y, _t0, _label = self._cursor
+        if self._from is None or self.travel_s <= 0:
+            return x, y
+        k = min((time.monotonic() - self._moved_at) / self.travel_s, 1.0)
+        k = 1 - (1 - k) ** 3  # ease out
+        return self._from[0] + (x - self._from[0]) * k, self._from[1] + (y - self._from[1]) * k
+
+    # ------------------------------------------------------------ on-screen marks
+
+    def annotate(self, marks: list, clear: bool = False, seconds: float = 14.0) -> None:
+        """Show the agent's marks. Each: {"kind": "text"|"arrow"|"circle", physical "at"/"points"/
+        "box", "text", "color", "text_color"}. They fade after `seconds`."""
+        if clear:
+            self.marks = []
+        if self._phys is None:
+            return
+        now = time.monotonic()
+        L = lambda px, py: ((px - self._phys.left) / self._dpr, (py - self._phys.top) / self._dpr)  # noqa: E731
+        for m in marks:
+            m = dict(m)
+            if "at" in m:
+                m["at"] = L(*m["at"])
+            if "points" in m:
+                m["points"] = [L(*pt) for pt in m["points"]]
+            if "box" in m:
+                x0, y0 = L(m["box"][0], m["box"][1])
+                x1, y1 = L(m["box"][2], m["box"][3])
+                m["box"] = (x0, y0, x1, y1)
+            m["until"] = now + seconds
+            self.marks.append(m)
+        self._show()
+
+    def clear_marks(self) -> None:
+        self.marks = []
+        self.update()
 
     def _tick(self) -> None:
         self._t += 0.016
@@ -97,7 +146,9 @@ class ScreenGlow(QWidget):
             self._cursor = (x, y, time.monotonic() - CURSOR_HOLD * 0.5, label)
         elif self._cursor and time.monotonic() - self._cursor[2] > CURSOR_HOLD + 0.4:
             self._cursor = None
-        if self.state not in self.glow_states and self._cursor is None:
+        now = time.monotonic()
+        self.marks = [m for m in self.marks if m["until"] > now]
+        if self.state not in self.glow_states and self._cursor is None and not self.marks:
             self._timer.stop()
             self.hide()
         self.update()
@@ -109,6 +160,8 @@ class ScreenGlow(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         if self.state in self.glow_states:
             self._paint_glow(p, QColor(BLOOMS[STATE_BLOOM[self.state]][1]))
+        for m in self.marks:
+            self._paint_mark(p, m)
         if self._cursor:
             self._paint_cursor(p)
 
@@ -129,7 +182,8 @@ class ScreenGlow(QWidget):
             p.fillRect(rect, g)
 
     def _paint_cursor(self, p: QPainter) -> None:
-        x, y, t0, label = self._cursor
+        _x, _y, t0, label = self._cursor
+        x, y = self._pointer_now()
         age = time.monotonic() - t0
         fade = 1.0 if age < CURSOR_HOLD else max(0.0, 1 - (age - CURSOR_HOLD) / 0.4)
         p.save()
@@ -162,3 +216,65 @@ class ScreenGlow(QWidget):
             p.setPen(QColor("#FFFFFF"))
             p.drawText(tag, Qt.AlignCenter, label)
         p.restore()
+
+    # ------------------------------------------------------------ marks
+
+    def _paint_mark(self, p: QPainter, m: dict) -> None:
+        fade = max(0.0, min(1.0, (m["until"] - time.monotonic()) / 0.5))
+        p.save()
+        p.setOpacity(fade)
+        ink = QColor(m.get("color") or "#FFFFFF")
+        shadow = QColor(0, 0, 0, 70)
+        kind = m.get("kind")
+        if kind == "arrow" and len(m.get("points", [])) >= 2:
+            (x0, y0), (x1, y1) = m["points"][0], m["points"][-1]
+            import math
+
+            ang = math.atan2(y1 - y0, x1 - x0)
+            head = [(x1 - 18 * math.cos(ang - 0.5), y1 - 18 * math.sin(ang - 0.5)),
+                    (x1 - 18 * math.cos(ang + 0.5), y1 - 18 * math.sin(ang + 0.5))]
+            for pen in (QPen(shadow, 8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin),
+                        QPen(ink, 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)):
+                p.setPen(pen)
+                off = 1.5 if pen.color() == shadow else 0
+                p.drawLine(QPointF(x0, y0 + off), QPointF(x1, y1 + off))
+                for hx, hy in head:
+                    p.drawLine(QPointF(x1, y1 + off), QPointF(hx, hy + off))
+        elif kind == "circle" and m.get("box"):
+            x0, y0, x1, y1 = m["box"]
+            r = QRectF(x0 - 6, y0 - 6, (x1 - x0) + 12, (y1 - y0) + 12)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(shadow, 7))
+            p.drawEllipse(r.translated(0, 1.5))
+            p.setPen(QPen(ink if m.get("color") else QColor("#2F6FEB"), 4))
+            p.drawEllipse(r)
+        elif kind == "text" and m.get("text"):
+            self._paint_bubble(p, m)
+        p.restore()
+
+    def _paint_bubble(self, p: QPainter, m: dict) -> None:
+        """A large rounded speech bubble, the agent's words on the screen."""
+        f = font(20)
+        fm = QFontMetrics(f)
+        max_w = min(620, self.width() - 80)
+        text = m["text"]
+        flags = Qt.TextWordWrap | (Qt.AlignRight if direction() == Qt.RightToLeft else Qt.AlignLeft)
+        br = fm.boundingRect(0, 0, int(max_w), 2000, flags, text)
+        w, h = br.width() + 48, br.height() + 30
+        x, y = m.get("at") or ((self.width() - w) / 2, 120)
+        x = max(20, min(x, self.width() - w - 20))
+        y = max(20, min(y, self.height() - h - 20))
+        box = QRectF(x, y, w, h)
+        bg = QColor(m.get("color") or "#FFFFFF")
+        fg = QColor(m.get("text_color") or ("#0B0D12" if bg.lightnessF() > 0.55 else "#FFFFFF"))
+        p.setPen(Qt.NoPen)
+        for i in range(8):  # soft shadow
+            c = QColor(0, 0, 0, 7)
+            p.setBrush(c)
+            g = 10 - i
+            p.drawRoundedRect(box.adjusted(-g, -g + 6, g, g + 6), 24 + g, 24 + g)
+        p.setBrush(bg)
+        p.drawRoundedRect(box, 24, 24)
+        p.setFont(f)
+        p.setPen(fg)
+        p.drawText(box.adjusted(24, 15, -24, -15), flags, text)

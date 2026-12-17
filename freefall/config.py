@@ -68,6 +68,7 @@ class Settings:
     hotkey_summon: str = "ctrl+alt+space"
     pause_on_user_input: bool = False  # a physical click or keypress pauses the agent
     browser_text_first: bool = True  # in browsers, read pages as text instead of screenshots
+    mouse_speed: str = "balanced"  # "deliberate" (easy to follow) | "balanced" | "fast"
     background_pointer: bool = True  # click without moving the user's cursor, where apps allow it
     return_cursor: bool = True  # give the mouse back to the user after each agent action
     confirm_sensitive_actions: bool = True

@@ -136,6 +136,8 @@ class Action:
     svg: Optional[str] = None  # shape: SVG document or path data
     box: Optional[tuple[float, float, float, float]] = None  # shape: target box, model coordinates
     keep_aspect: bool = True
+    marks: list = field(default_factory=list)  # annotate: on-screen text, arrows, circles
+    clear: bool = False  # annotate: remove earlier marks first
 
     @property
     def has_point(self) -> bool:
@@ -178,6 +180,9 @@ class Action:
         if k == "paste":
             t = self.text or ""
             return f"Paste {len(t)} characters"
+        if k == "annotate":
+            texts = [m.get("text", "") for m in self.marks if m.get("kind") == "text"]
+            return f"Show on screen: {texts[0][:50]}" if texts else "Mark the screen"
         if k == "read_page":
             return f"Read the page{' (' + self.detail + ')' if self.detail and self.detail != 'interactive' else ''}"
         if k == "navigate":

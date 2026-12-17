@@ -53,11 +53,12 @@ def test_bar_states_render(app, mode):
     for state in ("idle", "listening", "thinking", "acting", "paused", "error"):
         o.set_state(state, "פרט" if state == "error" else "")
         img = o.grab()
-        assert img.width() >= 730 and img.height() >= 60, state
+        assert img.width() >= 280 and img.height() >= 52, state
     o.set_state("acting")
     for d in ("פתיחת הדואר", "הקלדה: ״היי״", "לחיצה"):
         o.add_step(d)
-    assert o.card.isVisible() and o.title.text().endswith("3")
+    # while it works, the presence label under the pill says what it is doing now
+    assert o.presence.isVisibleTo(o) and o.title.text() == "לחיצה" and o.stop.isVisibleTo(o)
     o.show_confirm("לשלוח את המייל לדנה כהן?")
     assert o.card.isVisible()
     o.show_reply("המייל נשלח.")

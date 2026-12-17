@@ -23,7 +23,11 @@ from .strings import direction, quoted, tr
 from .theme import STATE_BLOOM, css, current, font, manager
 from .widgets import (
     Chip,
+    GlassPill,
     Headline,
+    IconButton,
+    Presence,
+    StopButton,
     IconLabel,
     Label,
     PillButton,
@@ -38,52 +42,21 @@ from .widgets import (
     themed,
 )
 
-BAR_W, CARD_W = 730, 730
+PILL_MIN, PILL_MAX, CARD_W = 280, 640, 600
 ORB_ICON = {"idle": "mic", "listening": "wave", "thinking": "loader", "acting": "loader",
             "confirming": "alert", "paused": "pause", "done": "check", "error": "alert"}
 
 
 
 
-class SpeedChip(RoundButton):
-    """Pill in the capsule: bolt + speed name + chevron; opens a menu."""
+class SpeedState:
+    """The chosen model speed (picked from the pill's menu)."""
 
-    def __init__(self, speed: str, parent=None):
-        super().__init__("bolt", 44, 14, "control", parent)
+    def __init__(self, speed: str):
         self.speed = speed
-        self.setFont(font(14, QFont.Medium))
-        self._refit()
 
-    def set_speed(self, key: str):
+    def set_speed(self, key: str) -> None:
         self.speed = key
-        self._refit()
-
-    def _refit(self):
-        from PySide6.QtGui import QFontMetrics
-
-        self.setFixedWidth(QFontMetrics(self.font()).horizontalAdvance(tr("speed." + self.speed)) + 58)
-        self.update()
-
-    def paintEvent(self, _):
-        from PySide6.QtCore import QRectF
-        from PySide6.QtGui import QPainter
-
-        t = current()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(Qt.NoPen)
-        p.setBrush(t.bg_control if not self._hover else (t.bg_control.lighter(110) if t.dark else t.bg_control.darker(104)))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
-        rtl = self.layoutDirection() == Qt.RightToLeft
-        cy = r.center().y()
-        bolt = QRectF((r.right() - 24) if rtl else (r.left() + 10), cy - 7, 14, 14)
-        chev = QRectF((r.left() + 10) if rtl else (r.right() - 24), cy - 7, 14, 14)
-        icons.draw(p, "bolt", t.brand, bolt)
-        icons.draw(p, "chev", t.icon_primary, chev)
-        p.setFont(self.font())
-        p.setPen(t.text_primary)
-        p.drawText(r.adjusted(28, 0, -28, 0), Qt.AlignCenter, tr("speed." + self.speed))
 
 
 class Overlay(QWidget):
@@ -119,51 +92,53 @@ class Overlay(QWidget):
         root.setContentsMargins(28, 16, 28, 36)  # room for soft shadows
         root.setSpacing(10)
 
-        # ---------------- bar ----------------
+        # ---------------- the pill ----------------
         bar = QHBoxLayout()
         bar.setSpacing(10)
-        self.capsule = Surface("capsule", 30)
-        self.capsule.setFixedSize(BAR_W - 70, 60)
-        soft_shadow(self.capsule, 32, 12, 36)
+        bar.addStretch(1)
+        self.capsule = GlassPill()
+        self.capsule.setFixedHeight(52)
+        soft_shadow(self.capsule, 34, 6, 70, color=lambda: current().brand)
         cap = QHBoxLayout(self.capsule)
-        cap.setContentsMargins(8, 8, 8, 8)
-        cap.setSpacing(10)
-        self.orb = StatusOrb(44)
-        cap.addWidget(self.orb)
-        col = QVBoxLayout()
-        col.setSpacing(0)
-        self.title = Label("FreeFall", 12, QFont.Medium, "secondary")
+        cap.setContentsMargins(20, 6, 8, 6)
+        cap.setSpacing(4)
         self.input = QLineEdit()
-        self.input.setFont(font(15))
+        self.input.setFont(font(16))
         self.input.setFrame(False)
         self.input.returnPressed.connect(self._submit)
+        self.input.textChanged.connect(lambda _t: self._fit_pill())
         themed(self.input, self._restyle_input)
-        col.addWidget(self.title)
-        col.addWidget(self.input)
-        cap.addLayout(col, 1)
-        self.attach = RoundButton("clip", 44, 18)
-        self.attach.setToolTip(tr("tip.attach"))
-        self.attach.clicked.connect(self._pick_files)
-        cap.addWidget(self.attach)
-        self.speed = SpeedChip(speed)
-        self.speed.setToolTip(tr("tip.speed"))
-        self.speed.clicked.connect(self._speed_menu)
-        cap.addWidget(self.speed)
-        self.more = RoundButton("more", 44, 18)
+        cap.addWidget(self.input, 1)
+        self.more = IconButton("more", 34, 18)
         self.more.setToolTip(tr("tip.more"))
         self.more.clicked.connect(self._more_menu)
         cap.addWidget(self.more)
-        self.stop = RoundButton("stop", 44, 16)
+        self.attach = IconButton("clip", 34, 18)  # also in the menu; drag and drop and Ctrl+V work too
+        self.attach.setToolTip(tr("tip.attach"))
+        self.attach.clicked.connect(self._pick_files)
+        cap.addWidget(self.attach)
+        self.attach.hide()  # in the menu; files can also be dropped on the pill or pasted
+        self.fab = IconButton("mic", 36, 20)
+        self.fab.setToolTip(tr("tip.mic"))
+        self.fab.clicked.connect(lambda: self.mic_toggled.emit(not self._mic_on))
+        cap.addWidget(self.fab)
+        bar.addWidget(self.capsule)
+        self.stop = StopButton(40)
         self.stop.setToolTip(tr("tip.stop"))
         self.stop.clicked.connect(self.stop_clicked)
-        cap.addWidget(self.stop)
-        self.fab = RoundButton("mic", 60, 24, "fab")
-        self.fab.setToolTip(tr("tip.mic"))
-        soft_shadow(self.fab, 24, 10, 40)
-        self.fab.clicked.connect(lambda: self.mic_toggled.emit(not self._mic_on))
-        bar.addWidget(self.capsule)
-        bar.addWidget(self.fab)
+        self.stop.hide()
+        bar.addWidget(self.stop)
+        bar.addStretch(1)
         root.addLayout(bar)
+        self.speed = SpeedState(speed)
+
+        # ---------------- presence: who is doing what ----------------
+        self.presence = Presence()
+        self.orb = self.presence.orb
+        self.title = self.presence.label
+        root.addWidget(self.presence, 0, Qt.AlignHCenter)
+        self.presence.hide()
+        self._fit_pill()
 
         # ---------------- attached files ----------------
         self.files: list[str] = []
@@ -177,9 +152,9 @@ class Overlay(QWidget):
         self.input.installEventFilter(self)
 
         # ---------------- card ----------------
-        self.card = Surface("card", 28)
+        self.card = Surface("card", 26)
         self.card.setFixedWidth(CARD_W)
-        soft_shadow(self.card, 32, 12, 28)
+        soft_shadow(self.card, 30, 10, 30)
         self.card_lay = QVBoxLayout(self.card)
         self.card_lay.setContentsMargins(20, 20, 20, 20)
         self.card_lay.setSpacing(16)
@@ -313,28 +288,36 @@ class Overlay(QWidget):
         e.acceptProposedAction()
         self.focus_input()
 
-    def _speed_menu(self):
-        m = QMenu(self)
-        m.setLayoutDirection(direction())
-        for key in SPEEDS:
-            a = m.addAction(tr("speed." + key))
-            a.setCheckable(True)
-            a.setChecked(key == self.speed.speed)
-            a.triggered.connect(lambda _=False, k=key: self._pick_speed(k))
-        m.exec(self.speed.mapToGlobal(QPoint(0, self.speed.height())))
-
-    def _pick_speed(self, key: str):
-        self.speed.set_speed(key)
-        self.speed_changed.emit(key)
-
     def _more_menu(self):
         m = QMenu(self)
         m.setLayoutDirection(direction())
+        sp = m.addMenu(tr("tip.speed"))
+        for key in SPEEDS:
+            a = sp.addAction(tr("speed." + key))
+            a.setCheckable(True)
+            a.setChecked(key == self.speed.speed)
+            a.triggered.connect(lambda _=False, k=key: self._pick_speed(k))
+        m.addAction(tr("tip.attach"), self._pick_files)
+        m.addSeparator()
         m.addAction(tr("menu.new"), self.new_clicked.emit)
         m.addAction(tr("menu.settings"), self.settings_clicked.emit)
         m.addSeparator()
         m.addAction(tr("menu.hide"), self.hide_clicked.emit)
         m.exec(self.more.mapToGlobal(QPoint(0, self.more.height())))
+
+    def _pick_speed(self, key: str):
+        self.speed.set_speed(key)
+        self.speed_changed.emit(key)
+
+    def _fit_pill(self):
+        """The pill grows with what is typed, like a sentence being written."""
+        from PySide6.QtGui import QFontMetrics
+
+        fm = QFontMetrics(self.input.font())
+        text = self.input.text() or self.input.placeholderText()
+        w = fm.horizontalAdvance(text) + 28 + 34 + 36 + 24
+        self.capsule.setFixedWidth(max(PILL_MIN, min(PILL_MAX, w)))
+        self.adjustSize()
 
     def _clear_card(self):
         while self.card_lay.count():
@@ -415,49 +398,51 @@ class Overlay(QWidget):
 
     def set_mic(self, on: bool) -> None:
         self._mic_on = on
-        self.fab.set_role("brand" if on else "fab")
+        self.fab.set_on(on)
         if self.state == "idle":
             self.set_state("listening" if on else "idle")
 
+    def _presence(self, state: str, text: str = "") -> None:
+        if state in ("idle", "done"):
+            self.presence.hide()
+            return
+        label = text or tr("title." + state)
+        self.presence.set(STATE_BLOOM.get(state, "idle"), ORB_ICON.get(state, "mic"), label)
+        self.presence.show()
+
     def set_state(self, state: str, detail: str = "") -> None:
         self.state = state
-        self.orb.set_state(STATE_BLOOM.get(state, "idle"), ORB_ICON.get(state, "mic"))
         working = state in ("thinking", "acting", "paused", "confirming")
         self.stop.setEnabled(working)
-        self.stop.update()
-        title = tr("title." + state) if state != "idle" else "FreeFall"
-        if state == "acting" and self._steps:
-            title = f"{tr('title.acting')} · {len(self._steps)}"
-        self.title.setText(title)
+        self.stop.setVisible(working)
+        current_step = self._steps[-1] if (state == "acting" and self._steps) else ""
+        self._presence(state, current_step)
         if state in ("idle", "listening") and not detail:
-            self.input.setPlaceholderText(tr("placeholder"))
+            self.input.setPlaceholderText(tr("pill.placeholder"))
         elif detail:
             self.input.setPlaceholderText(detail)
         self._restyle_input()
         if state == "thinking" and not self._steps:
             self._task_started = time.monotonic()
-        if state == "acting":
-            self._show_working()
-        elif state == "paused":
+        if state == "paused":
+            self.card.setFixedWidth(CARD_W)
             self._show_card([
-                self._fit(Headline(tr("paused.lead"), tr("paused.bold"), 22), CARD_W - 40),
+                self._fit(Headline(tr("paused.lead"), tr("paused.bold"), 20), CARD_W - 40),
                 self._actions((tr("paused.resume"), self.resume_clicked.emit), (tr("paused.new"), self.focus_input)),
             ])
         elif state == "error":
+            self.card.setFixedWidth(CARD_W)
             msg = detail or ""
-            head = QHBoxLayout()
-            chip = Chip(tr("error.chip"), "error")
-            head.addWidget(self._fit(Headline(tr("error.lead"), "", 22), CARD_W - 52 - chip.sizeHint().width()), 1)
-            head.addWidget(chip, 0, Qt.AlignTop)
-            items = [head]
+            items = [self._fit(Headline(tr("error.lead"), "", 20), CARD_W - 40)]
             if msg:
-                items.append(self._fit(Label(msg, 14, role="secondary", wrap=True), CARD_W - 40))
+                items.append(self._fit(Label(msg, 15, role="secondary", wrap=True), CARD_W - 40))
             items.append(self._actions((tr("error.retry"), self.retry_clicked.emit), (tr("error.close"), self._dismiss)))
             self._show_card(items)
-        elif state in ("idle", "listening") and self.card.isVisible() and not self._listening_text:
+        elif state in ("idle", "listening") and self.card.isVisible() and not self._listening_text and not self._reply:
             self._hide_card()
-        elif state == "thinking":
-            self._hide_card()
+        elif state in ("thinking", "acting"):
+            self._hide_card()  # while it works the presence label tells what it is doing
+        self._fit_pill()
         self.adjustSize()
 
     def show_user(self, text: str) -> None:
@@ -468,19 +453,25 @@ class Overlay(QWidget):
         self._task_started = time.monotonic()
 
     def show_listening(self, text: str = "") -> None:
-        """Live transcript card (shown while the user speaks)."""
+        """What the user is saying, live, in a speech bubble under the pill."""
         self._listening_text = text
-        if text:
-            self.input.setPlaceholderText(text)
-        self.voice_bars = VoiceBars()
-        quote = Label(quoted(text) if text else "",
-                      20, QFont.DemiBold, wrap=True)
-        self._fit(quote, CARD_W - 40)
-        items = [quote] if text else []
-        items += [self.voice_bars, Label(tr("listening.hint"), 12, role="secondary")]
-        bars_row = QHBoxLayout()
-        self._show_card(items)
-        self.card_lay.setAlignment(self.voice_bars, Qt.AlignLeading)
+        self._reply = ""
+        self._presence("listening")
+        if not text:
+            self._hide_card()
+            return
+        self._show_card([self._bubble_text(text, 20)])
+
+    def _bubble_text(self, text: str, size: int = 18, role: str = "primary"):
+        from PySide6.QtGui import QFontMetrics
+
+        label = Label(text, size, QFont.Normal, role, wrap=True)
+        natural = QFontMetrics(label.font()).horizontalAdvance(text) + 8
+        width = max(160, min(CARD_W - 40, natural))
+        self.card.setFixedWidth(width + 40)
+        label.setFixedWidth(width)
+        label.setMinimumHeight(label.heightForWidth(width))
+        return label
 
     def set_level(self, level: float) -> None:
         self.orb.update()
@@ -502,55 +493,25 @@ class Overlay(QWidget):
 
     def add_step(self, description: str) -> None:
         self._steps.append(description)
-        self.input.setPlaceholderText(description)
         if self.state == "acting":
-            self.title.setText(f"{tr('title.acting')} · {len(self._steps)}")
-            self._show_working()
-
-    def _show_working(self):
-        recent = self._steps[-5:]
-        rows = []
-        for i, s in enumerate(recent):
-            now = i == len(recent) - 1
-            r = Surface("row" if now else "group", 14)
-            r.role = "row" if now else "group"
-            lay = QHBoxLayout(r)
-            lay.setContentsMargins(12, 10, 12, 10)
-            lay.setSpacing(10)
-            lay.addWidget(IconLabel("loader" if now else "check", "brand" if now else "success", 18))
-            lay.addWidget(Label(s, 15, QFont.DemiBold if now else QFont.Normal, "primary" if now else "secondary"), 1)
-            if now:
-                lay.addWidget(Chip(tr("chip.now"), "brand"))
-            rows.append(r)
-        head = QHBoxLayout()
-        lead = (self._request[:60] + "…") if len(self._request) > 60 else self._request
-        kpi = self._kpi(str(len(self._steps)), tr("working.steps"))
-        head.addWidget(self._fit(Headline(lead, tr("working.lead"), 22), CARD_W - 52 - kpi.sizeHint().width()), 1)
-        head.addWidget(kpi, 0, Qt.AlignTop)
-        items = [head]
-        if rows:
-            items.append(group(rows))
-        self._show_card(items)
+            self._presence("acting", description)
 
     def append_reply(self, delta: str) -> None:
         self._reply += delta
 
     def show_reply(self, text: str) -> None:
-        """The agent's answer, as the next line of a conversation: no summary, no buttons.
-        The bar stays ready for whatever the user says or types next."""
+        """The agent's answer, as on-screen text: a speech bubble under the pill.
+        No summary and no buttons; the pill stays ready for what comes next."""
         self._reply = text
         self._listening_text = ""
         if not text:
             self._hide_card()
             return
-        items = []
-        if self._request:
-            asked = self._request if len(self._request) <= 90 else self._request[:89] + "…"
-            items.append(self._fit(Label(quoted(asked), 13, role="secondary", wrap=True), CARD_W - 40))
-        items.append(self._fit(Label(text, 17, wrap=True), CARD_W - 40))
-        self._show_card(items)
+        self._show_card([self._bubble_text(text, 18)])
 
     def show_confirm(self, summary: str) -> None:
+        self.card.setFixedWidth(CARD_W)
+        self._presence("confirming")
         self.input.setPlaceholderText(summary)
         head = QHBoxLayout()
         chip = Chip(tr("confirm.chip"), "attention")

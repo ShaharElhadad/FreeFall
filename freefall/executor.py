@@ -69,6 +69,10 @@ class Executor:
         # Background input: click, drag and draw by sending mouse messages straight
         # to the target window, so the user's cursor never moves (apps that allow it).
         self.background_pointer = True
+        # On-screen marks (show_on_screen) go to the overlay: (marks in physical pixels, clear).
+        self.on_annotate: Callable[[list, bool], None] = lambda marks, clear: None
+        # Mouse speed: the drawn pointer glides this long to each point before acting.
+        self.travel_s = 0.0
         self.target_hwnd = 0  # the top-level window the agent works in
         self.last_background = False  # whether the latest pointer action went in the background
 
@@ -263,12 +267,14 @@ class Executor:
             return ActionResult(True, self.ui_snapshot(query=a.text or "", limit=200))
         if k == "read_page":
             return self._read_page(a.detail or "interactive", a.text or "")
+        if k == "annotate":
+            return self._annotate(a)
 
         self.check_target()
 
         if k in ("click", "double_click", "triple_click", "move", "mouse_down", "mouse_up", "scroll"):
             px, py = self._point(a)
-            self.on_point(px, py, k)
+            self._glide(px, py, k)
             if k == "mouse_down":
                 self._held = True
             elif k == "mouse_up":
@@ -305,7 +311,7 @@ class Executor:
                 return ActionResult(False, "drag needs at least two points.")
             geo = self._geo()
             pts = [geo.to_screen(x, y) for x, y in a.path]
-            self.on_point(*pts[0], "drag")
+            self._glide(*pts[0], "drag")
 
             def do_drag():
                 d.move(*pts[0])
@@ -400,6 +406,29 @@ class Executor:
         if k == "shape":
             return self._draw_shape(a)
         return ActionResult(False, f"Unsupported action: {k}")
+
+    def _annotate(self, a: Action) -> ActionResult:
+        geo = self._geo()
+        out = []
+        for m in a.marks:
+            m = dict(m)
+            if "at" in m:
+                m["at"] = geo.to_screen(*m["at"])
+            if "points" in m:
+                m["points"] = [geo.to_screen(*pt) for pt in m["points"]]
+            if "box" in m:
+                x0, y0 = geo.to_screen(m["box"][0], m["box"][1])
+                x1, y1 = geo.to_screen(m["box"][2], m["box"][3])
+                m["box"] = (x0, y0, x1, y1)
+            out.append(m)
+        self.on_annotate(out, a.clear)
+        return ActionResult(True, "Shown on the screen." if out else "Cleared the screen.")
+
+    def _glide(self, px: int, py: int, kind: str) -> None:
+        """Show the agent's pointer at (px, py); at a slower mouse speed it glides there first."""
+        self.on_point(px, py, kind)
+        if self.travel_s > 0:
+            time.sleep(self.travel_s)
 
     # -- web pages -------------------------------------------------------------------
 
@@ -625,7 +654,7 @@ class Executor:
                 if r - l < 1 or b - t < 1:
                     return ActionResult(False, f"Element #{a.element_id} is not visible.")
                 px, py = (l + r) // 2, (t + b) // 2
-                self.on_point(px, py, "click")
+                self._glide(px, py, "click")
                 button = "right" if a.element_action == "right_click" else "left"
                 count = 2 if a.element_action == "double_click" else 1
                 with self._pointer((px, py)):

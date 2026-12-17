@@ -32,9 +32,9 @@ from .executor import ActionBlocked, Executor
 from .speed import SpeedProfile, get_speed
 
 IDLE_RESET_SECONDS = 15 * 60
-OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list", "trace", "read_page"}
+OBSERVE_ONLY = {"screenshot", "zoom", "cursor_position", "wait", "ui_list", "trace", "read_page", "annotate"}
 # Steps that need no eyes on the screen: in a browser, their result is the page as text.
-TEXT_FRIENDLY = {"element", "key", "type", "paste", "navigate", "wait", "read_page", "ui_list", "scroll"}
+TEXT_FRIENDLY = {"element", "key", "type", "paste", "navigate", "wait", "read_page", "ui_list", "scroll", "annotate"}
 
 
 class State(str, Enum):

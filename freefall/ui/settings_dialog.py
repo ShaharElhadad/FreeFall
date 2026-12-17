@@ -211,6 +211,9 @@ class SettingsWindow(QWidget):
         self._load_voices()
 
         # control & safety
+        self.mouse_speed = Segmented([("deliberate", tr("mouse.deliberate")), ("balanced", tr("mouse.balanced")),
+                                      ("fast", tr("mouse.fast"))], s.mouse_speed)
+        self.mouse_speed.changed.connect(lambda v: self._set("mouse_speed", v))
         self.bg_pointer = Toggle(s.background_pointer)
         self.bg_pointer.toggled.connect(lambda v: self._set("background_pointer", v))
         self.return_cursor = Toggle(s.return_cursor)
@@ -235,6 +238,7 @@ class SettingsWindow(QWidget):
         section("control", tr("st.control"), [
             row(tr("ob.look.hotkey"), hotkey_view(s.hotkey_summon), tr("ob.look.hotkey_desc")),
             row(tr("ob.safe.pause"), self.pause, tr("ob.safe.pause_desc")),
+            row(tr("st.mouse_speed"), self.mouse_speed, tr("st.mouse_speed_desc")),
             row(tr("st.bg_pointer"), self.bg_pointer, tr("st.bg_pointer_desc")),
             row(tr("st.return_cursor"), self.return_cursor, tr("st.return_cursor_desc")),
             row(tr("ob.safe.confirm"), self.confirm, tr("ob.safe.confirm_desc")),
