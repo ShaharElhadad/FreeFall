@@ -252,6 +252,23 @@ class Desktop:
             out[0] += " " + fixed
         return out
 
+    def type_here(self, text: str, kind: str, observe: Observe) -> list:
+        """Type where the cursor is, then check that the focused field shows it."""
+        out = self.act(Action(kind, text=text), observe)
+        if self._in_browser() or not self.ex.ui_available or not text.strip():
+            return out
+        try:
+            self.ex.ui_snapshot(limit=400)
+            focused = next((e for e in self.ex.inspector.elements.values() if e.focused and e.value is not None), None)
+        except Exception:
+            focused = None
+        if focused is not None and not focused.password and text.strip() not in focused.value:
+            name = f' into="{focused.name}"' if focused.name else ""
+            out.insert(1, f"Warning: the focused field now shows {focused.value[-80:]!r}, not the text you typed; "
+                          f"this app may have changed it. Fix it with type_text(text=...,{name or ' into=<field name>'})"
+                          ", which fills the field directly.")
+        return out
+
     def _fill_directly(self, el, text: str, target: str, observe: Observe):
         """set_value through accessibility, checked; None if the field did not take it."""
         try:
@@ -414,7 +431,7 @@ def build_server(desktop: Desktop):
         if into:
             return await call("type_text", lambda: d.type_into(text, into, observe))
         kind = "paste" if len(text) > 200 else "type"
-        return await call("type_text", lambda: d.act(Action(kind, text=text), observe))
+        return await call("type_text", lambda: d.type_here(text, kind, observe))
 
     @server.tool()
     async def read() -> list:

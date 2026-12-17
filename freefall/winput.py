@@ -188,6 +188,17 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
     user32.VkKeyScanW.restype = ctypes.c_short
     user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
     user32.MapVirtualKeyW.restype = wintypes.UINT
+    user32.VkKeyScanExW.argtypes = (wintypes.WCHAR, ctypes.c_void_p)
+    user32.VkKeyScanExW.restype = ctypes.c_short
+    user32.MapVirtualKeyExW.argtypes = (wintypes.UINT, wintypes.UINT, ctypes.c_void_p)
+    user32.MapVirtualKeyExW.restype = wintypes.UINT
+    user32.GetKeyboardLayout.argtypes = (wintypes.DWORD,)
+    user32.GetKeyboardLayout.restype = ctypes.c_void_p
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.c_void_p)
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetKeyState.argtypes = (ctypes.c_int,)
+    user32.GetKeyState.restype = ctypes.c_short
 
     INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
     MOUSEEVENTF_MOVE = 0x0001
@@ -323,27 +334,53 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
             super().press_combo(mods, key, repeat)
 
         def type_text(self, text: str, chunk_delay: float = 0.0) -> None:
+            """Type like a real keyboard: each character the active keyboard layout has is
+            sent as its own key (with Shift when needed); only characters it lacks (emoji,
+            Hebrew on an English layout, ...) go as Unicode "packets". Some apps (Windows 11
+            Notepad) mishandle a run of packets: "FreeFall was here" became "FreeFall eeeeeeee"."""
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-            batch: list[INPUT] = []
-            # One character per SendInput, with a short pause. Typed characters arrive as
-            # VK_PACKET keys that the app turns into text when it reads them; an app busy for a
-            # moment (Windows 11 Notepad after a space) reads several queued ones as the last
-            # character ("FreeFall was here" became "FreeFall eeeeeeee"). Pacing prevents that.
+            layout = user32.GetKeyboardLayout(user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None))
+            lang = (layout or 0) & 0x3FF
+            ime = lang in (0x04, 0x11, 0x12)  # Chinese, Japanese, Korean: keys would go through the IME
+            caps = bool(user32.GetKeyState(0x14) & 1)
             pace = max(chunk_delay, 0.004)
             for ch in text:
+                batch: list[INPUT] = []
                 if ch == "\n" or ch == "\t":
                     vk = 0x0D if ch == "\n" else 0x09
-                    batch.append(_kbd(vk, 0, 0))
-                    batch.append(_kbd(vk, 0, KEYEVENTF_KEYUP))
+                    batch += [_kbd(vk, 0, 0), _kbd(vk, 0, KEYEVENTF_KEYUP)]
                 else:
-                    units = ch.encode("utf-16-le")
-                    for i in range(0, len(units), 2):
-                        code = int.from_bytes(units[i : i + 2], "little")
-                        batch.append(_kbd(0, code, KEYEVENTF_UNICODE))
-                        batch.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                    keys = None if ime or (caps and ch.isalpha()) else self._layout_key(ch, layout)
+                    if keys is not None:
+                        vk, scan, shift = keys
+                        if shift:
+                            batch.append(_kbd(0xA0, 0x2A, 0))  # left shift
+                        batch += [_kbd(vk, scan, 0), _kbd(vk, scan, KEYEVENTF_KEYUP)]
+                        if shift:
+                            batch.append(_kbd(0xA0, 0x2A, KEYEVENTF_KEYUP))
+                    else:
+                        units = ch.encode("utf-16-le")
+                        for i in range(0, len(units), 2):
+                            code = int.from_bytes(units[i : i + 2], "little")
+                            batch.append(_kbd(0, code, KEYEVENTF_UNICODE))
+                            batch.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
                 _send(batch)
-                batch.clear()
                 time.sleep(pace)
+
+        @staticmethod
+        def _layout_key(ch: str, layout) -> tuple[int, int, bool] | None:
+            """(virtual key, scan code, shift) for a character on this keyboard layout, or None
+            if the layout lacks it or it needs Ctrl/Alt (AltGr), which could trigger shortcuts."""
+            if len(ch.encode("utf-16-le")) != 2:
+                return None
+            res = user32.VkKeyScanExW(ch, layout)
+            if res == -1:
+                return None
+            vk, mods = res & 0xFF, (res >> 8) & 0xFF
+            if mods & 0b110 or vk in (0, 0xFF):
+                return None
+            scan = user32.MapVirtualKeyExW(vk, 0, layout)  # MAPVK_VK_TO_VSC
+            return vk, scan, bool(mods & 1)
 
         def cursor_pos(self) -> tuple[int, int]:
             pt = wintypes.POINT()

@@ -77,7 +77,8 @@ def test_end_to_end_typing_into_notepad():
             pytest.skip("Notepad did not reach the foreground on this runner")
         time.sleep(0.5)
         d = WindowsInputDriver()
-        text = "שלום hello 😀\nline 2"
+        # words after a space, capitals and punctuation (Windows 11 Notepad garbled "was here")
+        text = "FreeFall was here, Typing Works! (100%)\nשלום hello 😀\nline 2"
         d.type_text(text)
         time.sleep(0.3)
         d.press_combo(*parse_combo("ctrl+a"))
