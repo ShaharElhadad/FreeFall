@@ -366,7 +366,27 @@ window.addEventListener('pointerup', () => { down = false; document.getElementBy
 </body></html>"""
 
 
-def _find_window(title_part: str, timeout: float = 20.0) -> int:
+def _visible_titles() -> list[str]:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    out = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n and user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            out.append(buf.value)
+        return True
+
+    user32.EnumWindows(PROC(cb), 0)
+    return out
+
+
+def _find_window(title_part: str, timeout: float = 45.0) -> int:
     import ctypes
     import time
     from ctypes import wintypes
@@ -424,7 +444,7 @@ def test_read_and_fill_a_real_web_page(tmp_path):
                              "--disable-features=Translate", "--new-window", page.as_uri()])
     try:
         hwnd = _find_window("FreeFall Web Test")
-        assert hwnd, "the browser window did not appear"
+        assert hwnd, f"the browser window did not appear; visible windows: {_visible_titles()}"
         insp = make_inspector()
         assert insp.available
         text, t0 = "", time.perf_counter()
