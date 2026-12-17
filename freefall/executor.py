@@ -638,14 +638,16 @@ class Executor:
         """After each key: wait until the text's length changes (the character arrived)."""
         state = {"n": reader()}
 
-        def settle() -> None:
+        def settle() -> bool:
+            """True once the character is in the text; False if it did not arrive in time."""
             end = time.monotonic() + timeout
             while time.monotonic() < end:
                 n = reader()
                 if n != state["n"]:
                     state["n"] = n
-                    return
+                    return True
                 time.sleep(0.002)
+            return False
         return settle
 
     def _desktop_app_typing(self, text: str) -> bool:

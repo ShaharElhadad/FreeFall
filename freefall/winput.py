@@ -381,7 +381,9 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                     down.append(_kbd(vk, 0, 0))
                     up.append(_kbd(vk, 0, KEYEVENTF_KEYUP))
                 else:
-                    keys = None if ime or (caps and ch.isalpha()) else self._layout_key(ch, layout)
+                    # When each character is checked, send it as itself (a Unicode packet): it does
+                    # not depend on the keyboard layout ("." came out as "ץ" on a Hebrew layout).
+                    keys = None if (settle is not None or ime or (caps and ch.isalpha())) else self._layout_key(ch, layout)
                     if keys is not None:
                         vk, scan, shift = keys
                         if shift:
@@ -399,10 +401,15 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                 if settle is not None:
                     # Hold the keys until the character is really in the text: apps that take
                     # keys asynchronously (Windows 11 Notepad) read Shift and Unicode packets
-                    # late, so "The quick brown fox" came out as "The ggggg ggggg ggg".
-                    _send(down)
-                    settle()
-                    _send(up)
+                    # late, so "The quick brown fox" came out as "The ggggg ggggg ggg". A character
+                    # that never arrives (Notepad dropped the first letter after a space while it
+                    # checked spelling) is sent again, up to twice.
+                    for _attempt in range(3):
+                        _send(down)
+                        arrived = settle()
+                        _send(up)
+                        if arrived is not False:
+                            break
                 else:
                     _send(down + up)
                     _wait_until_read(target)
