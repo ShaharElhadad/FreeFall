@@ -78,9 +78,29 @@ def transcribe_pcm(pcm: np.ndarray, language: str = "", name: str = DEFAULT_MODE
     return " ".join(s.text.strip() for s in segments).strip()
 
 
+def decode(path: str, rate: int = 16000) -> np.ndarray:
+    """Any audio or video file -> mono float32 at `rate` (PyAV; works with every PyAV version)."""
+    import av
+
+    chunks = []
+    with av.open(path) as container:
+        stream = next((s for s in container.streams if s.type == "audio"), None)
+        if stream is None:
+            raise ValueError("the file has no audio")
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+        for frame in container.decode(stream):
+            for out in resampler.resample(frame):
+                chunks.append(out.to_ndarray().reshape(-1))
+        for out in resampler.resample(None):  # flush
+            chunks.append(out.to_ndarray().reshape(-1))
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+
 def transcribe_path(path: str, language: str = "", name: str = DEFAULT_MODEL):
     """A recording -> (segments with start, end, text; detected language)."""
     model = load(name)
-    segments, info = model.transcribe(path, language=language or None, vad_filter=True,
+    segments, info = model.transcribe(decode(path), language=language or None, vad_filter=True,
                                       condition_on_previous_text=False)
     return list(segments), getattr(info, "language", "") or ""

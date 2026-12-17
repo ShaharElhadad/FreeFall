@@ -20,7 +20,7 @@ dependencies = [
     "httpx>=0.27",
     "mcp>=2.3,<3",
     "faster-whisper>=1.1",
-    "av>=11,<15",  # faster-whisper still passes an argument PyAV 15 removed
+    "av>=12",
     "keyring>=24",
     "pywin32>=306; sys_platform == 'win32'",
     "comtypes>=1.4; sys_platform == 'win32'",
