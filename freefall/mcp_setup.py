@@ -31,10 +31,11 @@ def server_command() -> list[str]:
     if getattr(sys, "frozen", False):
         exe = Path(sys.executable).with_name("freefall-mcp.exe")
         return [str(exe)]
-    found = shutil.which("freefall-mcp")
-    if found:
-        return [found]
-    return [sys.executable, "-m", "freefall", "mcp"]
+    # From source (or pip): the same Python and code as this app, never an older installed copy
+    py = Path(sys.executable)
+    if py.name.lower() == "pythonw.exe" and py.with_name("python.exe").exists():
+        py = py.with_name("python.exe")
+    return [str(py), "-m", "freefall", "mcp"]
 
 
 def _home() -> Path:

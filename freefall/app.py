@@ -278,7 +278,8 @@ class Controller(QObject):
         """The agent must type into the user's app, not into our text field."""
         hwnd = int(self.overlay.winId())
         winutil.set_no_activate(hwnd, True)
-        if self._return_focus_to:
+        # only when the bar has the focus: if the agent moved on to another window, leave it there
+        if self._return_focus_to and winutil.foreground().hwnd in self._own_hwnds:
             winutil.activate(self._return_focus_to)
 
     def _on_user_said(self, text: str) -> None:
@@ -400,6 +401,7 @@ class Controller(QObject):
             return
         if not self.session.busy:
             self.overlay.show_listening(text)
+        self._give_focus_back()  # spoken, too: the keys go to the user's app, not to the bar
         if self._use_claude_code():
             if self.brain is not None and self.brain.busy:
                 # said while it works: a live correction, taken at its next step (nothing restarts)

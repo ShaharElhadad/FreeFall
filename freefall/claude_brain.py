@@ -17,7 +17,10 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Callable, Optional
+
+FRESH_AFTER_S = 20 * 60  # a request after this long idle starts a new conversation (fast, and no old context)
 
 PROMPT = """You are the brain of FreeFall's command bar: the user speaks or types to you on their own \
 computer, and you do it with the freefall tools (they see the screen and act on it).
@@ -27,7 +30,14 @@ their names (click target=, type_text into=); take a screenshot only when text i
 - Charts and canvases (TradingView, maps, editors) have no text to read: take a screenshot, zoom in on the part you need, pick the app's own tool (e.g. its trend line tool) and drag from point to point.
 - Use the browser the user already has open (navigate opens your page in a new tab there); never start \
 another browser window.
-- Before sending, buying, deleting, posting or changing settings for the user, ask them first.
+- Keys and text go to the active window: look first, and get to the right window with focus_window or \
+navigate; never press ctrl+l or ctrl+t to browse, use navigate.
+- Finish the whole task by yourself. If a step fails, try another way. When only the user can go on (sign \
+in, a password, a captcha, a code), call wait_for_user with what they should do; when it returns, carry on.
+- Check the result matches the request before you finish (e.g. the video playing is by the artist the \
+user named: search for it, don't pick something from a home page).
+- Before sending, buying, deleting, posting or changing settings, ask the user first, unless they clearly \
+asked for exactly that (e.g. "send Tamir an email saying ...").
 - When done, answer in one or two short sentences, in the language the user wrote in (Hebrew if they \
 wrote Hebrew). No markdown."""
 
@@ -67,6 +77,8 @@ def describe_tool(name: str, args: dict, tr: Callable[..., str], quoted: Callabl
         return tr("cc.looking")
     if tool == "open":
         return tr("cc.opening", quoted=quoted(str(args.get("target", ""))))
+    if tool == "wait_for_user":
+        return str(args.get("message", "")) or tr("cc.working")
     if tool == "press":
         return tr("desc.key").format(combo=str(args.get("keys", "")), quoted="", n=0)
     return tr("cc.working")
@@ -87,6 +99,7 @@ class ClaudeBrain:
         self.busy = False
         self._lock = threading.Lock()
         self._stopping = False
+        self._finished_at = 0.0
 
     # -- process --------------------------------------------------------------
 
@@ -138,6 +151,8 @@ class ClaudeBrain:
     # -- requests -------------------------------------------------------------
 
     def submit(self, text: str) -> None:
+        if not self.busy and self._finished_at and time.monotonic() - self._finished_at > FRESH_AFTER_S:
+            self.new_conversation()  # a new request after a long break: a fresh conversation
         with self._lock:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
@@ -184,6 +199,7 @@ class ClaudeBrain:
     def new_conversation(self) -> None:
         self.stop()
         self.session_id = None
+        self._finished_at = 0.0
 
     def close(self) -> None:
         self.stop()
@@ -209,6 +225,7 @@ class ClaudeBrain:
                         self.on_step(block.get("name", ""), block.get("input") or {})  # FreeFall's tools only
             elif kind == "result":
                 self.busy = False
+                self._finished_at = time.monotonic()
                 text = (ev.get("result") or "").strip()
                 if ev.get("is_error") and not text:
                     text = "Claude Code could not finish this request."
