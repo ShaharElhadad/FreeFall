@@ -76,6 +76,9 @@ Name: "startup"; Description: "Start FreeFall when I sign in to Windows"; GroupD
 
 [Files]
 Source: "..\dist\FreeFall\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\TRADEMARKS.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\FreeFall"; Filename: "{app}\FreeFall.exe"

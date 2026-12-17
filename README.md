@@ -174,3 +174,19 @@ The GitHub Actions workflow runs everything above on `windows-latest`, and uploa
 - Voice needs an OpenAI key or the `local-voice` extra. Without either, type instead.
 - The OpenAI model is configurable (default `gpt-5.4`); pick one that supports the `computer` tool.
 - Everything is covered by automated tests (including CI on real Windows), but none of it has been run against either provider's live API yet. Your first run with a key is the real end-to-end test.
+
+---
+
+## רישיון · License
+
+**עברית:** FreeFall היא תוכנה חופשית ברישיון [GNU AGPL-3.0](LICENSE). מותר להשתמש בה, לשנות ולהפיץ אותה, בתנאי שגרסה ששונתה (גם כזו שמופעלת כשירות ברשת) מפורסמת עם כל קוד המקור שלה באותו רישיון. השם **FreeFall** והלוגו אינם חלק מהרישיון: ראו את [מדיניות הסימן המסחרי](TRADEMARKS.md). לארגונים שזקוקים לרישיון מסחרי אפשר לפנות דרך issue במאגר.
+
+**English:** FreeFall is free software under the [GNU AGPL-3.0](LICENSE). You may use, modify and
+share it; a modified version you distribute or offer over a network must come with its complete
+source code under the same license. Agents that connect to FreeFall over MCP are separate programs
+and are not affected. The **FreeFall** name and logo are not covered by the license: see the
+[trademark policy](TRADEMARKS.md). Organisations that need a commercial license can ask in an issue.
+Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). Bundled components:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Copyright (C) 2026 Shahar Elhadad and FreeFall contributors.
