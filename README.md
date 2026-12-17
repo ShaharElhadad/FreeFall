@@ -11,7 +11,7 @@
 
 FreeFall lets an AI agent see your screen and use your apps: it reads windows and web pages,
 clicks, types, scrolls and switches apps, while you watch and can stop it with `Esc` at any moment.
-Connect it to **Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI or an agent you build**
+Connect it to **Claude Code, Codex, Grok Build, Antigravity, Cursor, Claude Desktop, VS Code, Gemini CLI or an agent you build**
 over MCP, with no API key of its own, or talk to it directly with your voice.
 
 ![FreeFall at work: the command bar asks for approval before sending an email](docs/preview.png)

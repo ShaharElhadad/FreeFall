@@ -94,7 +94,7 @@ code = QRectF(64, 404, QFontMetricsF(mono).horizontalAdvance("claude mcp add fre
 rr(p, code, 14, QColor(255, 255, 255, 18), QPen(QColor(255, 255, 255, 30), 1))
 p.setPen(QColor(LIME)); p.setFont(mono); p.drawText(code.adjusted(18, 0, 0, 0), Qt.AlignVCenter, "claude mcp add freefall -- freefall-mcp")
 p.setPen(QColor("#8E8F94")); p.setFont(font(16))
-p.drawText(QRectF(64, 480, 560, 30), Qt.AlignVCenter, "Claude Code · Codex · Cursor · your own agent")
+p.drawText(QRectF(64, 480, 560, 30), Qt.AlignVCenter, "Claude Code · Codex · Grok Build · Antigravity · your own agent")
 p.drawText(QRectF(64, 512, 560, 30), Qt.AlignVCenter, "Open source · MCP · Windows · macOS · Linux")
 frame = QRectF(600, 80, 640, 360)
 rr(p, frame.adjusted(-3, -3, 3, 3), 20, QColor(198, 244, 50, 60))
