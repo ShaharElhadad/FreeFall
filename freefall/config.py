@@ -65,7 +65,7 @@ class Settings:
     elevenlabs_voice_id: str = ""  # empty: the account's first voice
 
     # Control & safety
-    hotkey_summon: str = "ctrl+alt+space"
+    hotkey_summon: str = "ctrl+space"
     pause_on_user_input: bool = False  # a physical click or keypress pauses the agent
     live_view: bool = True  # watch the screen while acting (what happened in between, settle detection)
     browser_text_first: bool = True  # in browsers, read pages as text instead of screenshots
@@ -81,7 +81,7 @@ class Settings:
 
     check_updates: bool = True  # look for a newer version at startup
 
-    settings_version: int = 4
+    settings_version: int = 5
 
     @classmethod
     def path(cls) -> Path:
@@ -108,6 +108,11 @@ class Settings:
             if raw.get("local_whisper_model") in (None, "small"):
                 raw["local_whisper_model"] = "large-v3-turbo"
             raw["settings_version"] = 4
+        if raw.get("settings_version", 4) < 5:
+            # v5: ctrl+space summons FreeFall; ctrl+alt+space also opens the Claude app's quick entry.
+            if raw.get("hotkey_summon") in (None, "ctrl+alt+space"):
+                raw["hotkey_summon"] = "ctrl+space"
+            raw["settings_version"] = 5
         return cls(**{k: v for k, v in raw.items() if k in known})
 
     def save(self) -> None:

@@ -283,10 +283,21 @@ def test_settings_migration_lifts_old_step_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "app_dir", lambda: tmp_path)
     (tmp_path / "settings.json").write_text(json.dumps({"max_steps": 200, "speed": "fast"}))
     s = config.Settings.load()
-    assert s.max_steps == 0 and s.speed == "fast" and s.settings_version == 4
+    assert s.max_steps == 0 and s.speed == "fast" and s.settings_version == 5
     assert s.pause_on_user_input is False
     (tmp_path / "settings.json").write_text(json.dumps({"max_steps": 300, "settings_version": 4}))
     assert config.Settings.load().max_steps == 300
+
+
+def test_hotkey_moves_off_the_claude_apps_shortcut(tmp_path, monkeypatch):
+    from freefall import config
+
+    monkeypatch.setattr(config, "app_dir", lambda: tmp_path)
+    assert config.Settings().hotkey_summon == "ctrl+space"
+    (tmp_path / "settings.json").write_text(json.dumps({"hotkey_summon": "ctrl+alt+space", "settings_version": 4}))
+    assert config.Settings.load().hotkey_summon == "ctrl+space"
+    (tmp_path / "settings.json").write_text(json.dumps({"hotkey_summon": "ctrl+shift+f", "settings_version": 4}))
+    assert config.Settings.load().hotkey_summon == "ctrl+shift+f"  # a shortcut the user chose stays
 
 
 # ---------------------------------------------------------- capture exclusion

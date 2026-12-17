@@ -266,8 +266,12 @@ def build_server(desktop: Desktop):
 
     from .agent.base import custom_tool_to_action
 
+    from .connections import Recorder
+
     server = MCPServer("FreeFall", instructions=INSTRUCTIONS, version=__version__,
-                       website_url="https://github.com/ShaharElhadad/FreeFall")
+                       website_url="https://github.com/ShaharElhadad/FreeFall",
+                       # remembers which agents connect (the app's list), and names the agent on screen
+                       middleware=[Recorder(on_client=lambda name: setattr(desktop, "agent_name", name))])
     d = desktop
 
     async def call(label: str, fn: Callable[[], list]):
@@ -733,6 +737,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     desktop.ex.block_user_mouse = hooks.block_mouse
     if ui:
         desktop.own_hwnds.extend(ui.hwnds)
+        ui.desktop = desktop
     server = build_server(desktop)
     kwargs = {"host": "127.0.0.1", "port": args.port} if args.transport == "streamable-http" else {}
 
@@ -751,43 +756,93 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 
 class _Ui:
-    """The glowing border and the agent's pointer, shown while an agent works."""
+    """What the user sees while an agent works: the glowing border, the agent's pointer, and
+    FreeFall's mark at the top of the screen saying which agent is using the computer, with a stop button."""
 
     def __init__(self):
-        from PySide6.QtCore import QObject, QTimer, Signal
+        from PySide6.QtCore import QObject, Qt, QTimer, Signal
         from PySide6.QtGui import QGuiApplication
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
+        from .config import Settings
         from .geometry import Rect
+        from .ui import strings
         from .ui.glow import ScreenGlow
+        from .ui.widgets import Presence
 
         class Bridge(QObject):
             sig = Signal(str, tuple)
 
         self.app = QApplication.instance() or QApplication([])
         self.app.setQuitOnLastWindowClosed(False)
+        try:
+            strings.set_language(Settings.load().ui_language)
+        except Exception:
+            pass
+        self.tr = strings.tr
+        self.desktop = None  # set by main(): who to stop, and the agent's name
         self.glow = ScreenGlow()
         self.glow.glow_states = set(self.glow.glow_states) | {"listening"}
         screen = QGuiApplication.primaryScreen()
         g = screen.geometry()
+        self.screen_geo = g
         dpr = screen.devicePixelRatio() or 1.0
         self.glow.cover(screen, Rect(int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr)))
-        self.hwnds = [int(self.glow.winId())]
+        # FreeFall's mark at the top: "Claude Code is using your computer" and a stop button
+        self.top = QWidget(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                           | Qt.WindowDoesNotAcceptFocus)
+        self.top.setAttribute(Qt.WA_TranslucentBackground)
+        self.top.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.top.setLayoutDirection(strings.direction())
+        lay = QVBoxLayout(self.top)
+        lay.setContentsMargins(12, 10, 12, 14)
+        self.presence = Presence()
+        lay.addWidget(self.presence)
+        self.presence.stop_clicked.connect(self._stop)
+        self.hwnds = [int(self.glow.winId()), int(self.top.winId())]
         for h in self.hwnds:
             winutil.register_own_window(h)
         self._hide = QTimer()
         self._hide.setSingleShot(True)
-        self._hide.timeout.connect(lambda: self.glow.set_state("idle"))
+        self._hide.timeout.connect(self._idle)
         self.bridge = Bridge()
         self.bridge.sig.connect(self._on)
 
     def emit(self, kind: str, args: tuple) -> None:
         self.bridge.sig.emit(kind, args)
 
+    def _agent(self) -> str:
+        return getattr(self.desktop, "agent_name", "") or self.tr("mcp.an_agent")
+
+    def _show_presence(self, state: str) -> None:
+        from .ui.theme import STATE_BLOOM
+
+        key = "mcp.listening" if state == "listening" else "mcp.working"
+        self.presence.set(STATE_BLOOM.get(state, "ai"), "mic" if state == "listening" else "loader",
+                          self.tr(key, agent=self._agent()), stop=True)
+        self.top.adjustSize()
+        g = self.screen_geo
+        self.top.move(g.x() + (g.width() - self.top.width()) // 2, g.y() + 8)
+        if not self.top.isVisible():
+            self.top.show()
+
+    def _idle(self) -> None:
+        self.glow.set_state("idle")
+        self.top.hide()
+
+    def _stop(self) -> None:
+        if self.desktop is not None:
+            self.desktop.user_stop()
+        self._idle()
+
     def _on(self, kind: str, args: tuple) -> None:
         if kind == "state":
             self._hide.stop()
             self.glow.set_state(args[0])
+            if args[0] in ("acting", "listening", "thinking"):
+                self._show_presence(args[0])
+            elif args[0] == "idle":
+                self.top.hide()
         elif kind == "idle_after":
             self._hide.start(int(args[0] * 1000))
         elif kind == "point":
