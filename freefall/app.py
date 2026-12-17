@@ -279,7 +279,28 @@ class Controller(QObject):
             self._last_request = text
             self.overlay.show_user(text)
 
+    def _has_agent_key(self) -> bool:
+        """Whether FreeFall's own agent can reach its AI provider (a key, or a sign-in)."""
+        import os
+
+        if self.settings.provider == "openai":
+            return bool(get_api_key("openai") or os.environ.get("OPENAI_API_KEY"))
+        if get_api_key("anthropic") or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+            return True
+        from pathlib import Path
+
+        return any((Path(d) / "anthropic").is_dir() for d in (
+            os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config", os.environ.get("APPDATA") or ""))  # ant auth login
+
+    def _needs_key(self) -> bool:
+        if self._has_agent_key():
+            return False
+        self.overlay.show_no_key()  # explain, instead of an error from the provider's library
+        return True
+
     def _on_typed(self, text: str) -> None:
+        if self._needs_key():
+            return
         self.glow.clear_marks()  # a new request: the old on-screen notes go
         files = self.overlay.take_files()
         if files and not text:
@@ -314,6 +335,8 @@ class Controller(QObject):
         if not self.overlay.isVisible():
             return
         if self.session.busy and not self.settings.listen_while_working:
+            return
+        if not self.session.busy and self._needs_key():
             return
         if not self.session.busy:
             self.overlay.show_listening(text)

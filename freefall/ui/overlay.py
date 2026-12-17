@@ -434,6 +434,18 @@ class Overlay(QWidget):
         self.layout().activate()
         self.adjustSize()  # the window follows the label, so everything stays centred
 
+    def show_no_key(self) -> None:
+        """FreeFall's own agent has no API key: say so plainly, and what to do instead."""
+        self._set_typing(True)
+        self.card.setFixedWidth(CARD_W)
+        self._show_card([
+            self._fit(Headline("", tr("nokey.title"), 20), CARD_W - 40),
+            self._fit(Label(tr("nokey.body"), 15, role="secondary", wrap=True), CARD_W - 40),
+            self._actions((tr("nokey.settings"), self.settings_clicked.emit), (tr("error.close"), self._dismiss)),
+        ])
+        self._fit_pill()
+        self.adjustSize()
+
     def set_state(self, state: str, detail: str = "") -> None:
         self.state = state
         working = state in ("thinking", "acting", "paused", "confirming")
