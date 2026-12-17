@@ -82,14 +82,20 @@ def test_end_to_end_typing_into_notepad():
         d.type_text(text)
         time.sleep(0.3)
         d.press_combo(*parse_combo("ctrl+a"))
-        d.press_combo(*parse_combo("ctrl+c"))
-        time.sleep(0.5)
-        win32clipboard.OpenClipboard()
-        try:
-            got = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
-        finally:
-            win32clipboard.CloseClipboard()
-        assert got.replace("\r\n", "\n") == text
+        got = None
+        for _ in range(5):  # the copy can land late on a busy runner: copy again, don't fail on the read
+            d.press_combo(*parse_combo("ctrl+c"))
+            time.sleep(0.5)
+            win32clipboard.OpenClipboard()
+            try:
+                got = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
+            except TypeError:  # "Specified clipboard format is not available"
+                got = None
+            finally:
+                win32clipboard.CloseClipboard()
+            if got is not None:
+                break
+        assert got is not None and got.replace("\r\n", "\n") == text
     finally:
         subprocess.run(["taskkill", "/F", "/IM", "notepad.exe"], capture_output=True)
         proc.kill()
