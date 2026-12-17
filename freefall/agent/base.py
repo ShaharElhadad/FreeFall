@@ -83,9 +83,9 @@ PASTE_TOOL_DESCRIPTION = (
     "step, then restore the user's previous clipboard. Prefer this over typing for "
     "anything longer than a short phrase, and for content that must arrive exactly: "
     "code, tables (tab-separated text pastes into spreadsheet cells), formulas, URLs. "
-    "Some apps accept structured pastes; for example Excalidraw creates shapes from a "
-    "JSON document {\"type\": \"excalidraw/clipboard\", \"elements\": [...]}. If a "
-    "structured paste does not work, fall back to typing or drawing."
+    "Not for drawings: draw those with the mouse so the user watches them being drawn, "
+    "unless the user asks to paste or insert them (Excalidraw also accepts a JSON "
+    "document {\"type\": \"excalidraw/clipboard\", \"elements\": [...]} then)."
 )
 PASTE_TOOL_SCHEMA = {
     "type": "object",
@@ -453,6 +453,7 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         "invoke or click to press). After such steps you receive the page as text instead of a "
         "screenshot; take a screenshot only when the look of the page matters (images, layout, "
         "canvases) or the text is not enough.",
+        "- When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.\n"
         "- Drawing a logo, icon or picture: first pick the app's pen / freehand tool. If the "
         f"picture is on screen or in an attached file, copy it exactly: {TRACE_TOOL_NAME} on it, "
         f"then {DRAW_SHAPE_TOOL_NAME} with the shape id and a target box with the same "
