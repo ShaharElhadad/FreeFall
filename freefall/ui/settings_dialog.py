@@ -178,8 +178,8 @@ class SettingsWindow(QWidget):
         self.provider = Select([("claude_code", tr("st.provider_cc")), ("anthropic", "Claude API"),
                                 ("openai", "OpenAI API")], s.provider, 240)
         self.provider.currentIndexChanged.connect(lambda _i: self._provider_changed())
-        self.model = LineField(s.anthropic_model if s.provider == "anthropic" else s.openai_model)
-        self.model.setText(s.anthropic_model if s.provider == "anthropic" else s.openai_model)
+        self.model = LineField("")
+        self.model.setText(self._model_for(s.provider))
         self.model.setFixedWidth(240)
         self.model.setLayoutDirection(Qt.LeftToRight)
         self.model.editingFinished.connect(self._model_changed)
@@ -454,7 +454,7 @@ class SettingsWindow(QWidget):
     def _provider_changed(self):
         prov = self.provider.value()
         self.s.provider = prov
-        self.model.setText(self.s.anthropic_model if prov == "anthropic" else self.s.openai_model)
+        self.model.setText(self._model_for(prov))
         self._refresh_key_chip()
         self._key_rows_enabled()
         self.s.save()
@@ -464,17 +464,21 @@ class SettingsWindow(QWidget):
         text = self.model.text().strip()
         if not text:
             return
-        if self.s.provider == "anthropic":
+        if self.s.provider == "claude_code":
+            self.s.claude_code_model = text
+        elif self.s.provider == "anthropic":
             self.s.anthropic_model = text
         else:
             self.s.openai_model = text
         self.s.save()
         self.changed.emit(self.s, "model")
 
+    def _model_for(self, provider: str) -> str:
+        return {"claude_code": self.s.claude_code_model, "anthropic": self.s.anthropic_model}.get(
+            provider, self.s.openai_model)
+
     def _key_rows_enabled(self) -> None:
-        own = self.s.provider != "claude_code"  # Claude Code needs no model name or key here
-        self.model.setEnabled(own)
-        self.key.setEnabled(own)
+        self.key.setEnabled(self.s.provider != "claude_code")  # Claude Code needs no key here
 
     def _key_changed(self):
         text = self.key.text().strip()
