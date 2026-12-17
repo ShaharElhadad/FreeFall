@@ -394,10 +394,17 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                             up.append(_kbd(0xA0, 0x2A, KEYEVENTF_KEYUP))
                     else:
                         units = ch.encode("utf-16-le")
-                        for i in range(0, len(units), 2):
-                            code = int.from_bytes(units[i : i + 2], "little")
-                            down.append(_kbd(0, code, KEYEVENTF_UNICODE))
-                            up.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                        codes = [int.from_bytes(units[i : i + 2], "little") for i in range(0, len(units), 2)]
+                        if len(codes) == 1:
+                            down.append(_kbd(0, codes[0], KEYEVENTF_UNICODE))
+                            up.append(_kbd(0, codes[0], KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                        else:
+                            # An emoji and other characters outside the basic plane are two UTF-16
+                            # halves: each half goes down and up in order, as one unit (held apart,
+                            # Notepad dropped the first half).
+                            for code in codes:
+                                down.append(_kbd(0, code, KEYEVENTF_UNICODE))
+                                down.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
                 if settle is not None:
                     # Hold the keys until the character is really in the text: apps that take
                     # keys asynchronously (Windows 11 Notepad) read Shift and Unicode packets
