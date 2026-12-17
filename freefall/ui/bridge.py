@@ -17,6 +17,7 @@ class Bridge(QObject, SessionEvents):
     confirm_requested = Signal(str)
     error_raised = Signal(str)
     point = Signal(int, int, str)
+    annotate = Signal(list, bool)
 
     mic_level = Signal(float)
     mic_speaking = Signal(bool)

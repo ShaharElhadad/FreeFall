@@ -134,6 +134,30 @@ ELEMENT_TOOL_SCHEMA = {
     "additionalProperties": False,
 }
 
+SHOW_TOOL_NAME = "show_on_screen"
+SHOW_TOOL_DESCRIPTION = (
+    "Show something to the user on top of the screen, without clicking anything: a text "
+    "bubble (to explain, answer or narrate briefly), an arrow pointing at a control, a circle "
+    "around something. Use it to teach (\"circle the button I should press\"), to point out "
+    "what you found, or to answer on screen. Coordinates are pixels in the latest screenshot. "
+    "Bubble colours can be set when the user asks (\"make it green\"). Marks fade after a while; "
+    "clear=true removes earlier ones."
+)
+SHOW_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string", "description": "Words for a speech bubble."},
+        "at": {"type": "array", "items": {"type": "number"}, "description": "[x, y] top-left of the bubble."},
+        "arrow": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
+                  "description": "[[x0, y0], [x1, y1]]: from the bubble (or anywhere) to the target."},
+        "circle": {"type": "array", "items": {"type": "number"}, "description": "[x0, y0, x1, y1] to circle."},
+        "color": {"type": "string", "description": "Bubble or mark colour, e.g. \"#22C55E\"."},
+        "text_color": {"type": "string"},
+        "clear": {"type": "boolean"},
+    },
+    "additionalProperties": False,
+}
+
 READ_PAGE_TOOL_NAME = "read_page"
 READ_PAGE_TOOL_DESCRIPTION = (
     "Read the web page (or document) in the active window as text, straight from the "
@@ -215,6 +239,7 @@ ACTION_TOOLS = {
     PASTE_TOOL_NAME: (PASTE_TOOL_DESCRIPTION, PASTE_TOOL_SCHEMA),
     UI_LIST_TOOL_NAME: (UI_LIST_TOOL_DESCRIPTION, UI_LIST_TOOL_SCHEMA),
     ELEMENT_TOOL_NAME: (ELEMENT_TOOL_DESCRIPTION, ELEMENT_TOOL_SCHEMA),
+    SHOW_TOOL_NAME: (SHOW_TOOL_DESCRIPTION, SHOW_TOOL_SCHEMA),
     READ_PAGE_TOOL_NAME: (READ_PAGE_TOOL_DESCRIPTION, READ_PAGE_TOOL_SCHEMA),
     NAVIGATE_TOOL_NAME: (NAVIGATE_TOOL_DESCRIPTION, NAVIGATE_TOOL_SCHEMA),
     TRACE_TOOL_NAME: (TRACE_TOOL_DESCRIPTION, TRACE_TOOL_SCHEMA),
@@ -256,6 +281,37 @@ def _hold(inp: dict) -> list[str]:
 
 def custom_tool_to_action(name: str, inp: dict) -> Action:
     """Validate a custom tool call and turn it into an Action."""
+    if name == SHOW_TOOL_NAME:
+        import re as _re
+
+        marks: list[dict] = []
+        color = inp.get("color")
+        for key in ("color", "text_color"):
+            v = inp.get(key)
+            if v is not None and not (isinstance(v, str) and _re.fullmatch(r"#[0-9a-fA-F]{6}", v)):
+                raise ValueError(f"{key} must look like #22C55E")
+        if inp.get("circle") is not None:
+            marks.append({"kind": "circle", "box": _box(inp["circle"], "circle"), "color": color})
+        if inp.get("arrow") is not None:
+            pts = inp["arrow"]
+            if not (isinstance(pts, list) and len(pts) == 2 and all(isinstance(q, list) and len(q) == 2 for q in pts)):
+                raise ValueError("arrow must be [[x0, y0], [x1, y1]]")
+            marks.append({"kind": "arrow", "points": [(_finite(q[0]), _finite(q[1])) for q in pts], "color": None})
+        text = inp.get("text")
+        if text is not None:
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("text must be a non-empty string")
+            m = {"kind": "text", "text": text.strip()[:600], "color": color, "text_color": inp.get("text_color")}
+            if inp.get("at") is not None:
+                at = inp["at"]
+                if not (isinstance(at, list) and len(at) == 2):
+                    raise ValueError("at must be [x, y]")
+                m["at"] = (_finite(at[0]), _finite(at[1]))
+            marks.append(m)
+        clear = bool(inp.get("clear", False))
+        if not marks and not clear:
+            raise ValueError("give text, an arrow, a circle, or clear=true")
+        return Action("annotate", marks=marks, clear=clear)
     if name == READ_PAGE_TOOL_NAME:
         mode = inp.get("mode") or "interactive"
         if mode not in ("interactive", "all", "text"):
@@ -389,6 +445,9 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         "(rectangle, ellipse, line, arrow), they are best for clean geometric parts. Afterwards "
         "zoom in, compare with the source and correct; undo (ctrl+z) and redraw if it is off. "
         "After drawing or zooming, screenshots switch to full resolution for precision.",
+        f"- To explain, teach or answer while the user watches, use {SHOW_TOOL_NAME}: a short text "
+        "bubble near what you mean, an arrow or a circle on the control. It does not click; keep "
+        "bubbles to a sentence or two.",
         "- Files the user attaches are shown to you and also exist on disk (their paths are "
         "listed); use them as the request says: read them, open them in an app, or trace them.",
         "- Keep progress notes to a few words. Do not narrate what is already visible.",
@@ -461,6 +520,8 @@ class CallResult:
     text: str = "OK"
     frame: Optional[Frame] = None
     acknowledged_safety_checks: list[dict] = field(default_factory=list)
+    # Moments the live view caught during the actions: (seconds after they began, small frame).
+    moments: list = field(default_factory=list)
 
 
 @dataclass

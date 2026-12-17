@@ -54,6 +54,8 @@ More control:
   `element_action` (set_value fills a field instantly, invoke presses a button). In a browser,
   `navigate` + `read_page` read the page as text, which is much cheaper than screenshots.
 - Add observe="screenshot" (or "page" in a browser) to an action to see the result in the same call.
+- `show_on_screen` puts a text bubble, an arrow or a circle on the user's screen (teach, point out,
+  answer) without clicking.
 - `listen` hears the user through the microphone; `transcribe` turns a recording (voice message,
   meeting, video) into text, with speakers and timestamps when asked.
 - `draw_shape` draws SVG or a traced picture precisely; `trace_shape` copies a logo from the screen or a file.
@@ -91,6 +93,7 @@ class Desktop:
         self.ex.return_cursor = s.return_cursor
         self.ex.background_pointer = s.background_pointer
         self.ex.should_abort = lambda: self._stopped
+        self.ex.on_annotate = lambda marks, clear: self.signals("annotate", (marks, clear))
         self.log = ActionLog(s.keep_action_log)
         self.hooks = hooks
         if hooks is not None:
@@ -455,6 +458,24 @@ def build_server(desktop: Desktop):
         return await call("trace_shape", lambda: d.act(a))
 
     @server.tool()
+    async def show_on_screen(
+        text: Annotated[Optional[str], Field(description="Words for a speech bubble on the screen")] = None,
+        at: Annotated[Optional[list[float]], Field(description="[x, y] for the bubble")] = None,
+        arrow: Annotated[Optional[list[list[float]]], Field(description="[[x0, y0], [x1, y1]] pointing at something")] = None,
+        circle: Annotated[Optional[list[float]], Field(description="[x0, y0, x1, y1] to circle")] = None,
+        color: Annotated[Optional[str], Field(description="Bubble colour such as #22C55E")] = None,
+        clear: bool = False,
+    ) -> list:
+        """Show the user something on top of the screen without clicking: a text bubble, an
+        arrow at a control, a circle around something. For teaching, pointing things out and
+        answering on screen. Coordinates are pixels in the latest screenshot."""
+        inp = {k: v for k, v in {"text": text, "at": at, "arrow": arrow, "circle": circle, "color": color}.items()
+               if v is not None}
+        inp["clear"] = clear
+        a = tool_action("show_on_screen", inp)
+        return await call("show_on_screen", lambda: d.act(a, "none"))
+
+    @server.tool()
     async def transcribe(
         file: Annotated[str, Field(description="Path to a recording: audio or video (mp3, m4a, wav, ogg, opus, "
                                                "mp4, webm, mov...), e.g. a voice message or a meeting")],
@@ -720,6 +741,8 @@ class _Ui:
             self._hide.start(int(args[0] * 1000))
         elif kind == "point":
             self.glow.ripple(*args)
+        elif kind == "annotate":
+            self.glow.annotate(*args)
         elif kind == "quit":
             self.app.quit()
 

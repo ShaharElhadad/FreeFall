@@ -93,14 +93,14 @@ class Headline(QLabel):
         self.setStyleSheet("background: transparent;")
 
 
-def soft_shadow(w: QWidget, blur: int = 32, y: int = 12, alpha: int = 40) -> None:
+def soft_shadow(w: QWidget, blur: int = 32, y: int = 12, alpha: int = 40, color: Optional[QColor] = None) -> None:
     """Give `w` a soft drop shadow, painted by its top-level window (`paint_shadows`).
 
     QGraphicsDropShadowEffect is avoided on purpose: inside a translucent
     window on Windows it leaves stale, half-transparent regions behind when
     the content changes.
     """
-    w._ff_shadow = (blur, y, alpha)
+    w._ff_shadow = (blur, y, alpha, color)
 
 
 def paint_shadows(host: QWidget, p: QPainter, layers: int = 12) -> None:
@@ -110,7 +110,9 @@ def paint_shadows(host: QWidget, p: QPainter, layers: int = 12) -> None:
         spec = getattr(w, "_ff_shadow", None)
         if not spec or not w.isVisibleTo(host):
             continue
-        blur, y, alpha = spec
+        blur, y, alpha, color = spec if len(spec) == 4 else (*spec, None)
+        if callable(color):
+            color = color()
         o = w.mapTo(host, QPoint(0, 0))
         base = QRectF(o.x(), o.y() + y, w.width(), w.height())
         radius = float(getattr(w, "radius", min(w.width(), w.height()) / 2))
@@ -120,7 +122,9 @@ def paint_shadows(host: QWidget, p: QPainter, layers: int = 12) -> None:
             r = base.adjusted(-grow, -grow, grow, grow)
             path = QPainterPath()
             path.addRoundedRect(r, radius + grow, radius + grow)
-            p.fillPath(path, QColor(0, 0, 0, step_alpha))
+            c = QColor(color) if color is not None else QColor(0, 0, 0)
+            c.setAlpha(step_alpha)
+            p.fillPath(path, c)
 
 
 class Surface(QFrame):
@@ -727,3 +731,232 @@ class ProgressDashes(QWidget):
             p.setBrush(t.brand if i <= self.step else t.hairline)
             p.drawRoundedRect(QRectF(x, 0, w, 8), 4, 4)
             x = x - 6 if rtl else x + w + 6
+
+
+# ------------------------------------------------- the command pill (v2 bar)
+
+
+class GlassPill(QFrame):
+    """The command bar: a small glass capsule with a glowing brand rim.
+    Light: pale sky glass; dark: deep ink glass."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.radius = 26.0
+        self.focused = False
+        manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
+
+    def paintEvent(self, _):
+        t = current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        self.radius = r.height() / 2
+        path = QPainterPath()
+        path.addRoundedRect(r, self.radius, self.radius)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        if t.dark:
+            g.setColorAt(0, QColor(36, 44, 60, 245))
+            g.setColorAt(1, QColor(22, 27, 38, 245))
+        else:
+            g.setColorAt(0, QColor(222, 240, 255, 245))
+            g.setColorAt(1, QColor(190, 224, 255, 245))
+        p.fillPath(path, g)
+        rim = QColor(t.brand)
+        rim.setAlphaF(0.75 if self.focused else 0.5)
+        p.setPen(QPen(rim, 1.6))
+        p.drawPath(path)
+
+
+class StopButton(QAbstractButton):
+    """Round, high-contrast stop: shown only while the agent works."""
+
+    def __init__(self, size: int = 40, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.PointingHandCursor)
+        self.radius = size / 2
+        manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
+
+    def paintEvent(self, _):
+        t = current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#F5F7FA") if t.dark else QColor("#0B0D12"))
+        p.drawEllipse(r)
+        sq = r.width() * 0.32
+        p.setBrush(QColor("#0B0D12") if t.dark else QColor("#FFFFFF"))
+        p.drawRoundedRect(QRectF(r.center().x() - sq / 2, r.center().y() - sq / 2, sq, sq), 2.5, 2.5)
+
+
+class IconButton(QAbstractButton):
+    """A bare line icon inside the pill (mic, more); brand coloured when on."""
+
+    def __init__(self, icon: str, size: int = 34, icon_size: int = 20, parent=None):
+        super().__init__(parent)
+        self.icon_name, self.isize, self.on = icon, icon_size, False
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.PointingHandCursor)
+        self._hover = False
+        manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
+
+    def set_on(self, on: bool) -> None:
+        self.on = on
+        self.update()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+
+    def paintEvent(self, _):
+        t = current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        if self.on or self._hover:
+            bg = QColor(t.brand)
+            bg.setAlphaF(0.95 if self.on else 0.10)
+            p.setPen(Qt.NoPen)
+            p.setBrush(bg)
+            p.drawEllipse(r.adjusted(1, 1, -1, -1))
+        c = t.on_brand if self.on else t.icon_primary
+        s = self.isize
+        icons.draw(p, self.icon_name, c, QRectF(r.center().x() - s / 2, r.center().y() - s / 2, s, s))
+
+
+class BrandOrb(QWidget):
+    """FreeFall's "ff" mark with a halo in the state's colour; the halo breathes
+    while FreeFall listens or works. (Where Skydive shows its icon, FreeFall shows its own.)"""
+
+    LIVE = {"ai", "attention"}
+
+    def __init__(self, size: int = 22, parent=None):
+        super().__init__(parent)
+        self.kind = "idle"
+        self.mark = size
+        self.setFixedSize(size + 10, size + 10)  # room for the halo
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._pm = None
+
+    def set_state(self, kind: str, icon: str = "") -> None:
+        self.kind = kind
+        if kind in self.LIVE:
+            self._timer.start(33)
+        else:
+            self._timer.stop()
+        self.update()
+
+    def _tick(self):
+        self._phase = (self._phase + 0.06) % (2 * math.pi)
+        self.update()
+
+    def paintEvent(self, _):
+        from pathlib import Path
+
+        from PySide6.QtGui import QPixmap
+
+        if self._pm is None:
+            self._pm = QPixmap(str(Path(__file__).resolve().parent.parent / "assets" / "logo" / "mark-white.png"))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        full = QRectF(self.rect())
+        c = full.center()
+        # halo in the state's colour, around the circle
+        halo = QColor(BLOOMS.get(self.kind, BLOOMS["idle"])[1])
+        breathe = (math.sin(self._phase) + 1) / 2 if self.kind in self.LIVE else 0.35
+        g = QRadialGradient(c, full.width() / 2)
+        h0 = QColor(halo); h0.setAlphaF(0.30 + 0.45 * breathe)
+        h1 = QColor(halo); h1.setAlphaF(0.0)
+        g.setColorAt(0.62, h0)
+        g.setColorAt(1.0, h1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(full)
+        # the whole circle in the logo's ink, the white ff mark large inside it
+        m = self.mark
+        circle = QRectF(c.x() - m / 2, c.y() - m / 2, m, m)
+        p.setBrush(QColor("#121214"))
+        p.drawEllipse(circle)
+        inner = m * 0.86
+        p.drawPixmap(QRectF(c.x() - inner / 2, c.y() - inner / 2 + 0.5, inner, inner).toRect(), self._pm)
+
+
+class MiniStop(QAbstractButton):
+    """The small stop inside the presence label."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(20, 20)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, _):
+        t = current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#F5F7FA") if t.dark else QColor("#2A2E36"))
+        p.drawEllipse(r)
+        sq = r.width() * 0.36
+        p.setBrush(QColor("#0B0D12") if t.dark else QColor("#FFFFFF"))
+        p.drawRoundedRect(QRectF(r.center().x() - sq / 2, r.center().y() - sq / 2, sq, sq), 1.5, 1.5)
+
+
+class _PresenceChip(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 3, 4, 3)
+        lay.setSpacing(6)
+        self.label = Label("", 12, QFont.Medium, "primary")
+        self.stop = MiniStop()
+        lay.addWidget(self.label)
+        lay.addWidget(self.stop)
+        self.setFixedHeight(28)
+        manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
+
+    def paintEvent(self, _):
+        t = current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        bg = QColor(28, 34, 46, 225) if t.dark else QColor(255, 255, 255, 215)
+        p.setPen(QPen(QColor(255, 255, 255, 30) if t.dark else QColor(0, 0, 0, 22), 1))
+        p.setBrush(bg)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+
+
+class Presence(QWidget):
+    """FreeFall floating under the top of the screen: its mark, and below it a small
+    label ("Listening", "Clicking Send") with a stop button, like a voice session."""
+
+    stop_clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        self.orb = BrandOrb(32)
+        v.addWidget(self.orb, 0, Qt.AlignHCenter)
+        self.chip = _PresenceChip()
+        v.addWidget(self.chip, 0, Qt.AlignHCenter)
+        self.label = self.chip.label
+        self.chip.stop.clicked.connect(self.stop_clicked)
+        self.radius = 18.0
+
+    def set(self, kind: str, icon: str, text: str, stop: bool = True) -> None:
+        self.orb.set_state(kind, icon)
+        self.label.setText(text if len(text) <= 60 else text[:59] + "…")
+        self.chip.stop.setVisible(stop)
+        self.chip.adjustSize()
+        self.adjustSize()

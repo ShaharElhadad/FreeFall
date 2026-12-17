@@ -82,7 +82,10 @@ class Controller(QObject):
         self.executor.block_user_mouse = self.hooks.block_mouse
         self.executor.return_cursor = settings.return_cursor
         self.executor.background_pointer = settings.background_pointer
+        self.executor.on_annotate = lambda marks, clear: self.bridge.annotate.emit(marks, clear)
+        self._apply_mouse_speed(settings.mouse_speed)
         self.session.browser_text_first = settings.browser_text_first
+        self.session.live_view = settings.live_view
         self._return_focus_to = 0
         self._own_hwnds: list[int] = []
         self._last_request = ""
@@ -135,6 +138,7 @@ class Controller(QObject):
         b.confirm_requested.connect(self._on_confirm)
         b.error_raised.connect(lambda m: o.set_state("error", m))
         b.point.connect(self.glow.ripple)
+        b.annotate.connect(lambda marks, clear: self.glow.annotate(marks, clear))
         b.mic_level.connect(self._on_level)
         b.mic_speaking.connect(self._on_mic_speaking)
         b.selftest_done.connect(self._show_selftest)
@@ -273,6 +277,7 @@ class Controller(QObject):
             self.overlay.show_user(text)
 
     def _on_typed(self, text: str) -> None:
+        self.glow.clear_marks()  # a new request: the old on-screen notes go
         files = self.overlay.take_files()
         if files and not text:
             text = tr("files.only")
@@ -443,6 +448,8 @@ class Controller(QObject):
             self.executor.return_cursor = s.return_cursor
         elif key == "background_pointer":
             self.executor.background_pointer = s.background_pointer
+        elif key == "mouse_speed":
+            self._apply_mouse_speed(s.mouse_speed)
         elif key == "browser_text_first":
             self.session.browser_text_first = s.browser_text_first
         elif key == "speed":
@@ -601,6 +608,11 @@ class Controller(QObject):
         QProcess.startDetached(sys.executable, ["-m", "freefall"], repo)
         self.quit()
 
+    def _apply_mouse_speed(self, speed: str) -> None:
+        travel = {'deliberate': 0.45, 'balanced': 0.16, 'fast': 0.0}.get(speed, 0.16)
+        self.executor.travel_s = travel
+        self.glow.travel_s = travel
+
     def connect_agents(self) -> None:
         """Add FreeFall to the MCP settings of the AI agents installed here."""
         from PySide6.QtWidgets import QMessageBox
@@ -648,6 +660,7 @@ class Controller(QObject):
 
     def _apply_all(self, s: Settings) -> None:
         for key in ("monitor", "blocked_apps", "max_steps", "pipeline_actions", "ui_automation", "return_cursor",
+                    "mouse_speed",
                     "keep_action_log", "pause_on_user_input", "speed", "provider", "language"):
             self._apply_setting(s, key)
 
