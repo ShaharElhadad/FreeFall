@@ -141,6 +141,7 @@ class Controller(QObject):
         b.update_result.connect(self._on_update_result)
         b.update_downloaded.connect(self._install_update)
         b.heard.connect(self._on_heard)
+        b.heard_partial.connect(self._on_heard_partial)
         b.voice_error.connect(lambda m: o.show_detail(m))
         b.hotkey.connect(self.toggle)
         b.escape.connect(self.session.stop)
@@ -278,6 +279,29 @@ class Controller(QObject):
         self._give_focus_back()
         self.session.submit(text, files)
 
+    def _warm_up_speech(self, model: str) -> None:
+        """Load the local speech model in the background (downloading it the first time)."""
+        import threading
+
+        from . import localstt
+
+        def work():
+            try:
+                localstt.load(model, on_status=self.bridge.note_added.emit)
+            except Exception as e:
+                self.bridge.voice_error.emit(f"Speech model: {e}")
+
+        threading.Thread(target=work, name="freefall-speech-model", daemon=True).start()
+
+    def _on_heard_partial(self, text: str) -> None:
+        """Words appear in the bar while the user is still speaking."""
+        if not self.overlay.isVisible():
+            return
+        if self.session.busy:
+            self.overlay.input.setPlaceholderText(text[-120:])
+        else:
+            self.overlay.show_listening(text)
+
     def _on_heard(self, text: str) -> None:
         if not self.overlay.isVisible():
             return
@@ -323,8 +347,10 @@ class Controller(QObject):
             self.voice = VoiceListener(
                 transcriber, on_text=b.heard.emit, on_level=b.mic_level.emit,
                 on_speaking=b.mic_speaking.emit, on_error=b.voice_error.emit,
-                language=self.settings.language,
+                language=self.settings.language, on_partial=b.heard_partial.emit,
             )
+            if getattr(transcriber, "live", False):
+                self._warm_up_speech(transcriber.model)
             try:
                 self.voice.start()
             except Exception as e:

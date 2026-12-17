@@ -1,8 +1,9 @@
 """Transcription for agents: recordings (files) and the microphone (one utterance).
 
-Engines, first available wins: ElevenLabs Scribe (speakers and timestamps),
-OpenAI, then local Whisper (offline, optional). Keys come from FreeFall's
-settings (Windows Credential Manager). Audio is never written to disk.
+By default everything runs on this computer with faster-whisper (MIT): no keys,
+no cloud. ElevenLabs (which can also tell speakers apart) or OpenAI are used
+only when chosen in settings, or if the local engine is missing. Audio is never
+written to disk.
 """
 
 from __future__ import annotations
@@ -92,22 +93,23 @@ def segments_from_words(words: list[dict], pause: float = 1.2) -> list[Segment]:
 
 
 def available_engines(settings: Settings, keys: Callable[[str], Optional[str]] = get_api_key) -> list[str]:
-    out = []
-    if keys("elevenlabs"):
-        out.append("elevenlabs")
-    if keys("openai"):
-        out.append("openai")
-    try:
-        import faster_whisper  # noqa: F401
+    """Local first (no key, no cloud); a cloud engine only when chosen in settings or as a fallback."""
+    from . import localstt
 
+    out = []
+    chosen = settings.transcriber
+    if chosen in ("elevenlabs", "openai") and keys(chosen):
+        out.append(chosen)
+    if localstt.available():
         out.append("local")
-    except ImportError:
-        pass
+    for name in ("elevenlabs", "openai"):
+        if name not in out and keys(name):
+            out.append(name)
     return out
 
 
-NO_ENGINE = ("No transcription engine is set up. In FreeFall's settings (Voice), add an ElevenLabs or "
-             "OpenAI key, or install local Whisper (pip install faster-whisper).")
+NO_ENGINE = ("Local speech recognition is not installed. Reinstall FreeFall (it includes it), or "
+             "pip install faster-whisper.")
 
 
 def transcribe_file(path: str, language: str = "", speakers: bool = False, timestamps: bool = False,
@@ -154,13 +156,11 @@ def transcribe_file(path: str, language: str = "", speakers: bool = False, times
                     r = client.audio.transcriptions.create(file=f, **kw)
                 return Transcript((getattr(r, "text", None) or str(r)).strip(), "OpenAI")
             if engine == "local":
-                from faster_whisper import WhisperModel
+                from . import localstt
 
-                model = WhisperModel(settings.local_whisper_model, device="auto", compute_type="int8")
-                segs_it, info = model.transcribe(path, language=language or None, vad_filter=True)
-                segs = [Segment(s.start, s.end, s.text.strip()) for s in segs_it]
-                return Transcript(" ".join(s.text for s in segs).strip(), "local Whisper", segs,
-                                  getattr(info, "language", "") or "")
+                raw, lang = localstt.transcribe_path(path, language, settings.local_whisper_model)
+                segs = [Segment(s.start, s.end, s.text.strip()) for s in raw]
+                return Transcript(" ".join(s.text for s in segs).strip(), "local Whisper", segs, lang)
         except Exception as e:  # try the next engine
             errors.append(f"{engine}: {e}")
     raise TranscribeError("Transcription failed: " + "; ".join(errors))

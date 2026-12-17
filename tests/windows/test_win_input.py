@@ -633,3 +633,34 @@ def test_agent_works_by_names_in_chrome(tmp_path):
         assert "Thanks, dana@example.com" in texts[2], "the page after the click should come back as text"
     finally:
         proc.kill()
+
+
+def test_local_transcription_of_a_real_recording(tmp_path):
+    """No keys, no cloud: Windows reads a sentence into a WAV file, faster-whisper transcribes it."""
+    import time
+
+    import win32com.client
+
+    from freefall import localstt
+    from freefall.config import Settings
+    from freefall.transcribe import transcribe_file
+
+    wav = tmp_path / "sentence.wav"
+    stream = win32com.client.Dispatch("SAPI.SpFileStream")
+    stream.Open(str(wav), 3)  # SSFMCreateForWrite
+    voice = win32com.client.Dispatch("SAPI.SpVoice")
+    voice.AudioOutputStream = stream
+    voice.Speak("Please open the email from Dana and reply that I will be ten minutes late.")
+    stream.Close()
+    assert wav.stat().st_size > 10000
+
+    s = Settings()
+    s.local_whisper_model = "base"  # small and quick on the CI machine; the app defaults to large-v3-turbo
+    t0 = time.monotonic()
+    t = transcribe_file(str(wav), timestamps=True, settings=s, keys=lambda name: None)
+    print(f"\nlocal {s.local_whisper_model}: {time.monotonic() - t0:.1f}s (with the model download) -> "
+          f"{t.render(timestamps=True, speakers=False)!r}")
+    assert t.engine == "local Whisper"
+    words = t.text.lower()
+    assert "email" in words and "dana" in words.replace("donna", "dana") and "late" in words
+    assert localstt.is_downloaded("base")

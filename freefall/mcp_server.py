@@ -634,7 +634,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--no-ui", action="store_true", help="no on-screen border or agent pointer")
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     parser.add_argument("--port", type=int, default=8765, help="for streamable-http (bound to 127.0.0.1)")
+    parser.add_argument("--check", action="store_true", help="check the components and exit")
     args = parser.parse_args(argv)
+    if args.check:
+        from . import localstt
+
+        ok = localstt.available()
+        if ok:
+            import ctranslate2
+
+            print(f"local speech recognition: ok (faster-whisper, ctranslate2 {ctranslate2.__version__}, "
+                  f"default model {localstt.DEFAULT_MODEL})")
+        else:
+            print("local speech recognition: missing")
+        return 0 if ok else 1
     winutil.set_dpi_awareness()
     settings = Settings.load()
 

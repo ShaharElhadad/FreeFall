@@ -136,46 +136,53 @@ class ElevenLabsTranscriber(Transcriber):
 
 
 class LocalWhisperTranscriber(Transcriber):
-    """Offline transcription with faster-whisper (optional dependency)."""
+    """On this computer with faster-whisper: no key, no cloud (see localstt)."""
 
     name = "Local Whisper"
+    live = True  # cheap enough to show the words while the user is still speaking
 
-    def __init__(self, model_size: str = "small"):
-        from faster_whisper import WhisperModel
+    def __init__(self, model_size: str = ""):
+        from . import localstt
 
-        self.model = WhisperModel(model_size, device="auto", compute_type="int8")
+        if not localstt.available():
+            raise RuntimeError("local speech recognition is not installed (faster-whisper)")
+        self.model = model_size or localstt.DEFAULT_MODEL
 
     def transcribe(self, pcm, language=""):
-        audio = pcm.astype(np.float32) / 32768.0
-        segments, _ = self.model.transcribe(audio, language=language or None, vad_filter=True)
-        return " ".join(s.text.strip() for s in segments).strip()
+        from . import localstt
+
+        return localstt.transcribe_pcm(pcm, language, self.model)
+
+    def preview(self, pcm, language=""):
+        from . import localstt
+
+        return localstt.transcribe_pcm(pcm, language, self.model, fast=True)
 
 
 def make_transcriber(kind: str, *, openai_key: Optional[str], openai_model: str,
                      local_model: str, elevenlabs_key: Optional[str] = None,
                      elevenlabs_model: str = "") -> Optional[Transcriber]:
-    """auto: ElevenLabs, then OpenAI, then local Whisper - the first one available."""
+    """auto: local Whisper (no key, no cloud) first; ElevenLabs or OpenAI only when the
+    local engine is missing and a key is set, or when chosen in settings."""
     if kind == "off":
         return None
+    if kind in ("local", "auto"):
+        try:
+            return LocalWhisperTranscriber(local_model)
+        except Exception:
+            if kind == "local":
+                raise
     if kind in ("elevenlabs", "auto") and elevenlabs_key:
         try:
             return ElevenLabsTranscriber(elevenlabs_key, elevenlabs_model)
         except Exception:
             if kind == "elevenlabs":
                 raise
-    if kind == "elevenlabs":
-        return None
     if kind in ("openai", "auto") and openai_key:
         try:
             return OpenAITranscriber(openai_model, openai_key)
         except Exception:
             if kind == "openai":
-                raise
-    if kind in ("local", "auto"):
-        try:
-            return LocalWhisperTranscriber(local_model)
-        except Exception:
-            if kind == "local":
                 raise
     return None
 
@@ -203,8 +210,13 @@ class VoiceListener:
     def __init__(self, transcriber: Transcriber, on_text: Callable[[str], None],
                  on_level: Callable[[float], None] = lambda v: None,
                  on_speaking: Callable[[bool], None] = lambda b: None,
-                 on_error: Callable[[str], None] = lambda s: None, language: str = ""):
+                 on_error: Callable[[str], None] = lambda s: None, language: str = "",
+                 on_partial: Callable[[str], None] = lambda s: None, preview_every: float = 1.0):
         self.transcriber = transcriber
+        self.on_partial = on_partial
+        self.preview_every = preview_every
+        self._preview_busy = False
+        self._last_preview = 0.0
         self.on_text = on_text
         self.on_level = on_level
         self.on_speaking = on_speaking
@@ -262,6 +274,40 @@ class VoiceListener:
             self.on_speaking(active)
         if utterance is not None:
             threading.Thread(target=self._transcribe, args=(utterance,), daemon=True).start()
+        elif active:
+            self._maybe_preview()
+
+    def _maybe_preview(self) -> None:
+        """While the user speaks, show what was understood so far (engines that are cheap to run)."""
+        import time
+
+        preview = getattr(self.transcriber, "preview", None)
+        now = time.monotonic()
+        if preview is None or self._preview_busy or now - self._last_preview < self.preview_every:
+            return
+        with self._lock:
+            if not self.seg._buf:
+                return
+            pcm = np.concatenate(self.seg._buf)
+        if pcm.size < SAMPLE_RATE // 2:
+            return
+        self._preview_busy = True
+        self._last_preview = now
+
+        def run():
+            t0 = time.monotonic()
+            try:
+                text = preview(pcm, self.language)
+                if text and not is_noise(text) and self.seg._active:
+                    self.on_partial(text)
+            except Exception:
+                pass
+            finally:
+                # a slow computer previews less often, never piling up work
+                self.preview_every = max(1.0, (time.monotonic() - t0) * 2)
+                self._preview_busy = False
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _transcribe(self, pcm: np.ndarray) -> None:
         try:

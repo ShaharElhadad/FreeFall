@@ -84,10 +84,13 @@ def test_voices_and_default_voice():
     assert default_voice([]) is None
 
 
-def test_make_transcriber_prefers_elevenlabs():
-    from freefall.voice import ElevenLabsTranscriber, make_transcriber
+def test_make_transcriber_is_local_first_and_cloud_only_when_chosen():
+    from freefall.voice import ElevenLabsTranscriber, LocalWhisperTranscriber, make_transcriber
 
-    t = make_transcriber("auto", openai_key=None, openai_model="m", local_model="small",
+    t = make_transcriber("auto", openai_key="o", openai_model="m", local_model="tiny",
+                         elevenlabs_key="k", elevenlabs_model="scribe_v2")
+    assert isinstance(t, LocalWhisperTranscriber) and t.model == "tiny"  # no keys needed, no cloud
+    t = make_transcriber("elevenlabs", openai_key=None, openai_model="m", local_model="tiny",
                          elevenlabs_key="k", elevenlabs_model="scribe_v2")
     assert isinstance(t, ElevenLabsTranscriber) and t.model == "scribe_v2"
     assert make_transcriber("elevenlabs", openai_key="o", openai_model="m", local_model="small",

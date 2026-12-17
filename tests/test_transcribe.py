@@ -45,7 +45,7 @@ def test_transcribe_file_with_elevenlabs_speakers(tmp_path):
         return httpx.Response(200, json={"text": "שלום לכולם היי נתחיל", "language_code": "heb", "words": WORDS})
 
     factory = lambda key: ElevenLabs(key, transport=httpx.MockTransport(handler))  # noqa: E731
-    t = tr.transcribe_file(str(rec), "he", speakers=True, timestamps=True, settings=Settings(),
+    t = tr.transcribe_file(str(rec), "he", speakers=True, timestamps=True, settings=Settings(transcriber="elevenlabs"),
                            keys=keys({"elevenlabs"}), elevenlabs_factory=factory)
     assert t.engine == "ElevenLabs" and t.language == "heb" and len(t.segments) == 3
     assert b'name="diarize"' in seen["body"] and b"true" in seen["body"]
@@ -61,7 +61,8 @@ def test_falls_back_to_openai_and_explains_problems(tmp_path):
             self.audio = type("A", (), {"transcriptions": type("T", (), {
                 "create": staticmethod(lambda file, **kw: type("R", (), {"text": " hello "})())})()})()
 
-    t = tr.transcribe_file(str(rec), settings=Settings(), keys=keys({"openai"}), openai_factory=FakeOpenAI)
+    t = tr.transcribe_file(str(rec), settings=Settings(transcriber="openai"), keys=keys({"openai"}),
+                           openai_factory=FakeOpenAI)
     assert (t.text, t.engine) == ("hello", "OpenAI")
     with pytest.raises(tr.TranscribeError, match="not an audio or video"):
         tr.transcribe_file(str(tmp_path / "x.pdf"), settings=Settings(), keys=keys({"openai"})) \
@@ -74,7 +75,7 @@ def test_no_engine_says_how_to_set_one_up(tmp_path, monkeypatch):
     rec = tmp_path / "a.wav"
     rec.write_bytes(b"x")
     monkeypatch.setattr(tr, "available_engines", lambda s, k: [])
-    with pytest.raises(tr.TranscribeError, match="ElevenLabs or OpenAI key"):
+    with pytest.raises(tr.TranscribeError, match="faster-whisper"):
         tr.transcribe_file(str(rec), settings=Settings(), keys=keys(set()))
 
 
@@ -123,3 +124,44 @@ def test_mcp_tools(executor, tmp_path, monkeypatch):
     t, heard = asyncio.run(go())
     assert "hello there" in t.content[0].text and "needs ElevenLabs" in t.content[0].text
     assert heard.content[0].text == "The user said: open my email"
+
+
+def test_local_is_the_default_engine(tmp_path, monkeypatch):
+    from freefall import localstt
+
+    rec = tmp_path / "talk.mp3"
+    rec.write_bytes(b"x")
+    Seg = type("S", (), {})
+    s1 = Seg(); s1.start, s1.end, s1.text = 0.0, 2.0, " שלום "
+    monkeypatch.setattr(localstt, "transcribe_path", lambda path, language="", name="": ([s1], "he"))
+    t = tr.transcribe_file(str(rec), timestamps=True, settings=Settings(), keys=keys({"elevenlabs", "openai"}))
+    assert t.engine == "local Whisper" and t.language == "he"
+    assert t.render(timestamps=True, speakers=False) == "[00:00] שלום"
+
+
+def test_live_preview_while_speaking():
+    """The listener shows words while the user is still talking (local engine)."""
+    import threading
+    import time
+
+    from freefall.voice import VoiceListener
+
+    class Live:
+        live = True
+
+        def transcribe(self, pcm, language=""):
+            return "final"
+
+        def preview(self, pcm, language=""):
+            return f"so far {pcm.size // 480} frames"
+
+    partials, finals = [], []
+    vl = VoiceListener(Live(), on_text=finals.append, on_partial=partials.append, preview_every=0.05)
+    loud = (np.sin(np.arange(480) / 3) * 8000).astype(np.int16).reshape(-1, 1)
+    for _ in range(5):
+        vl._callback(np.zeros((480, 1), dtype=np.int16), 480, None, None)
+    for _ in range(60):
+        vl._callback(loud, 480, None, None)
+        time.sleep(0.003)
+    time.sleep(0.2)
+    assert partials and partials[0].startswith("so far")

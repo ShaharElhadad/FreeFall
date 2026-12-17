@@ -2,6 +2,8 @@
 # Produces dist/FreeFall/FreeFall.exe (a windowed app; no console).
 import os
 
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 
 a = Analysis(
@@ -10,7 +12,9 @@ a = Analysis(
     datas=[
         (os.path.join(ROOT, "freefall", "assets"), os.path.join("freefall", "assets")),
         (os.path.join(ROOT, "freefall", "locales"), os.path.join("freefall", "locales")),
+        *collect_data_files("faster_whisper"),  # the voice-activity model
     ],
+    binaries=[*collect_dynamic_libs("ctranslate2")],
     hiddenimports=[
         "freefall.agent.anthropic_backend",
         "freefall.agent.openai_backend",
@@ -20,6 +24,9 @@ a = Analysis(
         "PySide6.QtSvg",
         "comtypes.client",
         "freefall.mcp_server",
+        "freefall.localstt",
+        "faster_whisper",
+        "ctranslate2",
     ],
     excludes=["tkinter", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore"],
 )
