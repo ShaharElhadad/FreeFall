@@ -65,6 +65,8 @@ More control:
 - `draw_shape` draws SVG or a traced picture precisely; `trace_shape` copies a logo from the screen or a file.
   When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being
   drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.
+- Charts and canvases (TradingView, maps, editors) have no text to read: take a screenshot, `zoom` in on the
+  part you need, pick the app's own tool (e.g. its trend line tool) and `drag` from point to point.
 - The user sees a glowing border and your pointer, and can press Esc to stop you. If a call says the
   user stopped you, stop and ask them before doing anything else.
 - Ask the user before consequential actions (sending, buying, deleting, changing settings), never type
