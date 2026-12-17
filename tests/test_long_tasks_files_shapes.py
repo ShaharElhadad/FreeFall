@@ -261,7 +261,7 @@ def test_no_step_limit_by_default(executor):
     s, be, ev = make(executor, steps, attach_screenshots=False)
     assert s.max_steps == 0
     s.submit("long task")
-    s.wait(30)
+    s.wait(120)  # returns as soon as it finishes; slow CI machines need the headroom for 250 steps
     assert ev.replies == ["Finished"]
 
 
