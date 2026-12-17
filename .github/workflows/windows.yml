@@ -39,6 +39,8 @@ jobs:
         run: |
           $p = Start-Process -FilePath dist\FreeFall\FreeFall.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { exit 1 }
+          $m = Start-Process -FilePath dist\FreeFall\freefall-mcp.exe -ArgumentList "--help" -Wait -PassThru -NoNewWindow
+          if ($m.ExitCode -ne 0) { exit 1 }
 
       - name: Build the installer and the portable zip
         id: package

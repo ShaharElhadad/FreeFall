@@ -19,6 +19,7 @@ a = Analysis(
         "pythoncom",
         "PySide6.QtSvg",
         "comtypes.client",
+        "freefall.mcp_server",
     ],
     excludes=["tkinter", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore"],
 )
@@ -33,4 +34,15 @@ exe = EXE(
     uac_admin=False,
     icon=os.path.join(ROOT, "packaging", "freefall.ico"),
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="FreeFall")
+# The same program as a console app, for MCP clients that talk to it over stdio.
+mcp_exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="freefall-mcp",
+    console=True,
+    uac_admin=False,
+    icon=os.path.join(ROOT, "packaging", "freefall.ico"),
+)
+coll = COLLECT(exe, mcp_exe, a.binaries, a.datas, name="FreeFall")

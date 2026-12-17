@@ -27,6 +27,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+ChangesEnvironment=yes
 
 [Languages]
 ; Each translation is used only if this Inno Setup installation ships it.
@@ -80,6 +81,25 @@ Source: "..\dist\FreeFall\*"; DestDir: "{app}"; Flags: ignoreversion recursesubd
 Name: "{autoprograms}\FreeFall"; Filename: "{app}\FreeFall.exe"
 Name: "{autodesktop}\FreeFall"; Filename: "{app}\FreeFall.exe"; Tasks: desktopicon
 Name: "{userstartup}\FreeFall"; Filename: "{app}\FreeFall.exe"; Tasks: startup
+
+[Registry]
+; Put freefall-mcp on the user's PATH so agents can run it by name:
+;   claude mcp add freefall -- freefall-mcp
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; \
+    ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
+
+[Code]
+function NeedsAddPath(Dir: string): Boolean;
+var
+  Paths: string;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Paths) then
+  begin
+    Result := True;
+    exit;
+  end;
+  Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Paths) + ';') = 0;
+end;
 
 [Run]
 Filename: "{app}\FreeFall.exe"; Description: "{cm:LaunchProgram,FreeFall}"; Flags: nowait postinstall skipifsilent

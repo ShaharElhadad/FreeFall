@@ -555,3 +555,31 @@ def test_agent_clicks_and_draws_in_chrome_without_the_users_cursor(tmp_path):
         assert ink and int(ink.group(1)) >= 5 and "done" in done, "the background stroke should draw on the canvas"
     finally:
         proc.kill()
+
+
+def test_mcp_server_over_stdio_like_an_agent_client():
+    """Start `python -m freefall mcp` the way Claude Code or Codex do, and use it."""
+    import asyncio
+    import os
+    from pathlib import Path
+
+    from mcp import StdioServerParameters
+    from mcp.client import Client
+
+    root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ, PYTHONPATH=root, PYTHONIOENCODING="utf-8")
+    params = StdioServerParameters(command=sys.executable, args=["-m", "freefall", "mcp"], env=env)
+
+    async def go():
+        async with Client(params, read_timeout_seconds=60) as c:
+            tools = await c.list_tools()
+            shot = await c.call_tool("screenshot", {})
+            wins = await c.call_tool("list_windows", {})
+            return tools, shot, wins
+
+    tools, shot, wins = asyncio.run(go())
+    names = {t.name for t in tools.tools}
+    print(f"\nMCP tools: {sorted(names)}")
+    assert {"screenshot", "click", "read_page", "draw_shape"} <= names
+    assert [b.type for b in shot.content] == ["text", "image"] and not shot.is_error
+    assert "Open windows" in wins.content[0].text
