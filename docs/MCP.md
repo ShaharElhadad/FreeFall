@@ -28,6 +28,19 @@ Windsurf, Gemini CLI) and adds FreeFall to each. Your other settings stay as the
 copy is kept), and running it again changes nothing. The installer offers the same as a checkbox,
 and the tray menu has "Connect to my AI agents". Restart the agent afterwards.
 
+## An agent you are building
+
+Send this one line to Claude Code, Codex or any coding agent, inside your agent's project:
+
+```
+Connect the FreeFall MCP server to the AI agent in this project. Run freefall-mcp prompt and follow what it prints.
+```
+
+`freefall-mcp prompt` prints exact instructions for the coding agent: the command that starts the
+server on this computer, and how to wire it with an `mcpServers` config, the Claude Agent SDK
+(Python and TypeScript), the OpenAI Agents SDK or any other MCP stdio client. The FreeFall app
+shows the same line, with the full path filled in, in its first-run setup.
+
 ## Using it: as simple as saying what to do
 
 The agent does not need coordinates or ids. It reads the screen as text and acts on names:

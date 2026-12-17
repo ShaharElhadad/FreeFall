@@ -8,6 +8,7 @@ not take over the user's mouse where the app allows it.
     freefall-mcp                 # stdio (what MCP clients launch)
     freefall-mcp --no-ui         # without the on-screen border and pointer
     freefall-mcp setup           # connect FreeFall to the AI agents on this computer
+    freefall-mcp prompt          # a message for a coding agent, to connect an agent you build
 
 While an agent works, the screen border glows and its pointer is drawn; a
 physical Esc stops it at once, and the next calls report that the user
@@ -652,6 +653,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         from .mcp_setup import main as setup_main
 
         return setup_main(argv[1:])
+    if argv[:1] == ["prompt"]:  # freefall-mcp prompt: what to tell a coding agent
+        from .mcp_setup import agent_prompt
+
+        print(agent_prompt())
+        return 0
     parser = argparse.ArgumentParser(prog="freefall-mcp", description=__doc__.split("\n\n")[0])
     parser.add_argument("--no-ui", action="store_true", help="no on-screen border or agent pointer")
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
