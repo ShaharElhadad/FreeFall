@@ -39,6 +39,15 @@ def activate(pid: int) -> bool:
     return bool(app and app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
 
 
+_REGISTERED: set[int] = set()  # NSView ids of FreeFall's own windows
+
+
+def register_window(view_id: int) -> None:
+    """Only windows FreeFall registered are ever touched (an id is a raw pointer on macOS)."""
+    if view_id:
+        _REGISTERED.add(int(view_id))
+
+
 def _nswindow(view_id: int):
     import objc
 
@@ -49,6 +58,8 @@ def _nswindow(view_id: int):
 def exclude_from_capture(view_id: int, on: bool = True) -> bool:
     """A Qt window's winId on macOS is its NSView; NSWindowSharingNone keeps the
     window out of screen captures (toggled only for the moment of a grab)."""
+    if int(view_id) not in _REGISTERED:
+        return False
     try:
         win = _nswindow(view_id)
         if win is None:

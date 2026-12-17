@@ -266,7 +266,11 @@ else:
         return 0
 
     def is_visible(hwnd: int) -> bool:
-        return IS_MAC and bool(hwnd)
+        if not IS_MAC or not hwnd:
+            return False
+        from .mac.system import _REGISTERED
+
+        return int(hwnd) in _REGISTERED
 
     def dwm_flush() -> None:
         if IS_MAC:
@@ -357,6 +361,14 @@ def pass_clicks_through(hwnds: list[int], *points):
         restore_input(changed)
         for h in lowered:
             bring_to_top(h)
+
+
+def register_own_window(hwnd: int) -> None:
+    """Tell the platform layer about one of FreeFall's own windows (needed on macOS)."""
+    if sys.platform == "darwin":
+        from .mac.system import register_window
+
+        register_window(hwnd)
 
 
 @contextmanager

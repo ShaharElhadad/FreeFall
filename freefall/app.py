@@ -49,6 +49,8 @@ class Controller(QObject):
         self.capturer = ScreenCapturer(settings.monitor, exclude=self._capture_hidden)
         # Our windows, left out of the agent's screenshots (only for the moment of each grab).
         self._capture_hwnds: list[int] = [int(self.glow.winId()), int(self.overlay.winId())]
+        for h in self._capture_hwnds:
+            winutil.register_own_window(h)
         self.log = ActionLog(settings.keep_action_log)
         self.executor = Executor(
             default_driver(),
@@ -126,6 +128,7 @@ class Controller(QObject):
         hwnd = int(widget.winId())
         if hwnd not in self._capture_hwnds:
             self._capture_hwnds.append(hwnd)
+            winutil.register_own_window(hwnd)
 
     def _connect(self) -> None:
         b, o = self.bridge, self.overlay

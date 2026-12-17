@@ -725,6 +725,8 @@ class _Ui:
         dpr = screen.devicePixelRatio() or 1.0
         self.glow.cover(screen, Rect(int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr)))
         self.hwnds = [int(self.glow.winId())]
+        for h in self.hwnds:
+            winutil.register_own_window(h)
         self._hide = QTimer()
         self._hide.setSingleShot(True)
         self._hide.timeout.connect(lambda: self.glow.set_state("idle"))
