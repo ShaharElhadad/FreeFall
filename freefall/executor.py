@@ -666,7 +666,8 @@ class Executor:
                 return ActionResult(True, f'Clicked #{a.element_id} {el.role} "{el.name[:40]}".')
             el = insp.get(a.element_id)
             cx, cy = el.center
-            self.on_point(cx, cy, "click")
+            # the agent's own pointer goes there too, even though the app is driven directly
+            self._glide(cx, cy, "type" if a.element_action == "set_value" else "click")
             return ActionResult(True, insp.act(a.element_id, a.element_action, a.text))
         except (KeyError, RuntimeError) as e:
             return ActionResult(False, str(e).strip("'\""))

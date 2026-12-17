@@ -34,6 +34,7 @@
  "cursor.move": "移動",
  "cursor.scroll": "スクロール",
  "cursor.triple_click": "選択",
+ "cursor.type": "入力中",
  "desc.click": "クリック",
  "desc.cursor_position": "ポインターの位置を確認",
  "desc.double_click": "ダブルクリック",

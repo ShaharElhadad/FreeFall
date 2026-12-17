@@ -235,6 +235,12 @@ class Desktop:
         el = self.find(target)
         if el.password:
             raise ToolFailure("That is a password field: ask the user to type it themselves.")
+        if not self._in_browser() and el.role in ("edit", "combobox", "spinner"):
+            # Outside the browser, fill the field directly: no keyboard, so it works in the
+            # background without taking the user's focus, and it is faster than typing.
+            filled = self._fill_directly(el, text, target, observe)
+            if filled is not None:
+                return filled
         self.act(Action("element", element_id=el.id, element_action="click"), "none", name=el.name)
         self.act(Action("key", combo="ctrl+a"), "none")
         kind = "paste" if len(text) > 120 or "\n" in text else "type"
@@ -244,6 +250,22 @@ class Desktop:
         fixed = self._verify_field(target, el, text)
         if fixed:
             out[0] += " " + fixed
+        return out
+
+    def _fill_directly(self, el, text: str, target: str, observe: Observe):
+        """set_value through accessibility, checked; None if the field did not take it."""
+        try:
+            out = self.act(Action("element", element_id=el.id, element_action="set_value", text=text), observe,
+                           name=el.name)
+        except ToolFailure:
+            return None
+        try:
+            now = self.find(target)
+        except ToolFailure:
+            return None
+        if now.value is None or text.strip() not in now.value:
+            return None  # this app did not take it: type it instead
+        out[0] = f'Typed into {el.role} "{el.name}".'
         return out
 
     def _verify_field(self, target: str, el, text: str) -> str:

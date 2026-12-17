@@ -34,6 +34,7 @@
  "cursor.move": "가리키기",
  "cursor.scroll": "스크롤",
  "cursor.triple_click": "선택",
+ "cursor.type": "입력 중",
  "desc.click": "클릭",
  "desc.cursor_position": "포인터 위치 확인",
  "desc.double_click": "더블클릭",

@@ -34,6 +34,7 @@
  "cursor.move": "指向",
  "cursor.scroll": "滚动",
  "cursor.triple_click": "选择",
+ "cursor.type": "正在输入",
  "desc.click": "点击",
  "desc.cursor_position": "查看指针位置",
  "desc.double_click": "双击",

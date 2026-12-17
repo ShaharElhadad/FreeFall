@@ -34,6 +34,7 @@
  "cursor.move": "Apontando",
  "cursor.scroll": "Rolando",
  "cursor.triple_click": "Selecionando",
+ "cursor.type": "Digitando",
  "desc.click": "Clicar",
  "desc.cursor_position": "Verificando o ponteiro",
  "desc.double_click": "Clique duplo",
