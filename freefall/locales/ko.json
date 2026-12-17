@@ -39,6 +39,7 @@
  "desc.double_click": "더블클릭",
  "desc.drag": "드래그",
  "desc.el.click": "컨트롤 클릭",
+ "desc.el.clicking": "{quoted} 클릭 중",
  "desc.el.collapse": "목록 닫기",
  "desc.el.double_click": "컨트롤 더블클릭",
  "desc.el.expand": "목록 열기",

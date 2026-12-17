@@ -39,6 +39,7 @@
  "desc.double_click": "Doppelklicken",
  "desc.drag": "Ziehen",
  "desc.el.click": "Element anklicken",
+ "desc.el.clicking": "Klickt auf {quoted}",
  "desc.el.collapse": "Liste schließen",
  "desc.el.double_click": "Element doppelklicken",
  "desc.el.expand": "Liste öffnen",

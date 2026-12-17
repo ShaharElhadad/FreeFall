@@ -39,6 +39,7 @@
  "desc.double_click": "Çift tıkla",
  "desc.drag": "Sürükle",
  "desc.el.click": "Bir öğeye tıkla",
+ "desc.el.clicking": "{quoted} tıklanıyor",
  "desc.el.collapse": "Listeyi kapat",
  "desc.el.double_click": "Bir öğeye çift tıkla",
  "desc.el.expand": "Listeyi aç",

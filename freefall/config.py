@@ -22,6 +22,13 @@ def app_dir() -> Path:
     return path
 
 
+MOUSE_TRAVEL_S = {"deliberate": 0.45, "balanced": 0.16, "fast": 0.0}  # how long the agent's pointer glides
+
+
+def mouse_travel_s(speed: str) -> float:
+    return MOUSE_TRAVEL_S.get(speed, MOUSE_TRAVEL_S["balanced"])
+
+
 DEFAULT_BLOCKED_APPS = [
     "1password.exe",
     "bitwarden.exe",

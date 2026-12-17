@@ -165,7 +165,9 @@ def test_hebrew_step_descriptions(app):
 
     assert describe(Action("type", text="שלום")) == "הקלדה: ״שלום״"
     assert describe(Action("key", combo="ctrl+s")) == "מקש ctrl+s"
-    assert describe(Action("element", element_id=3, element_action="set_value", text="x@y.z")) == "מילוי שדה: ״x@y.z״"
+    # English inside Hebrew keeps its own direction (a Unicode isolate), so the sentence stays in order
+    assert describe(Action("element", element_id=3, element_action="set_value", text="x@y.z")) == "מילוי שדה: ״\u2068x@y.z\u2069״"
+    assert describe(Action("element", element_id=3, element_action="click", text="Send")) == "לוחץ על ״\u2068Send\u2069״"
     strings.set_language("en")
     try:
         assert describe(Action("click", 1, 2)) == "Click"

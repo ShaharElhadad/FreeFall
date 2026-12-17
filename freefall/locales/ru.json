@@ -39,6 +39,7 @@
  "desc.double_click": "Двойной клик",
  "desc.drag": "Перетащить",
  "desc.el.click": "Клик по элементу",
+ "desc.el.clicking": "Нажимает {quoted}",
  "desc.el.collapse": "Свернуть список",
  "desc.el.double_click": "Двойной клик по элементу",
  "desc.el.expand": "Раскрыть список",

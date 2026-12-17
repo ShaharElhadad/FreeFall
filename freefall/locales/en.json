@@ -39,6 +39,7 @@
  "desc.double_click": "Double-click",
  "desc.drag": "Drag",
  "desc.el.click": "Click a control",
+ "desc.el.clicking": "Clicking {quoted}",
  "desc.el.collapse": "Close a list",
  "desc.el.double_click": "Double-click a control",
  "desc.el.expand": "Open a list",

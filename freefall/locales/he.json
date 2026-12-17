@@ -39,6 +39,7 @@
  "desc.double_click": "לחיצה כפולה",
  "desc.drag": "גרירה",
  "desc.el.click": "לחיצה על רכיב",
+ "desc.el.clicking": "לוחץ על {quoted}",
  "desc.el.collapse": "סגירת רשימה",
  "desc.el.double_click": "לחיצה כפולה על רכיב",
  "desc.el.expand": "פתיחת רשימה",

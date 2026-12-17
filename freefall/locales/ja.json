@@ -39,6 +39,7 @@
  "desc.double_click": "ダブルクリック",
  "desc.drag": "ドラッグ",
  "desc.el.click": "コントロールをクリック",
+ "desc.el.clicking": "{quoted} をクリック",
  "desc.el.collapse": "リストを閉じる",
  "desc.el.double_click": "コントロールをダブルクリック",
  "desc.el.expand": "リストを開く",

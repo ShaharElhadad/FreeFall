@@ -39,6 +39,7 @@
  "desc.double_click": "双击",
  "desc.drag": "拖动",
  "desc.el.click": "点击控件",
+ "desc.el.clicking": "正在点击 {quoted}",
  "desc.el.collapse": "收起列表",
  "desc.el.double_click": "双击控件",
  "desc.el.expand": "展开列表",

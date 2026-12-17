@@ -39,6 +39,7 @@
  "desc.double_click": "نقر مزدوج",
  "desc.drag": "سحب",
  "desc.el.click": "النقر على عنصر",
+ "desc.el.clicking": "ينقر على {quoted}",
  "desc.el.collapse": "إغلاق قائمة",
  "desc.el.double_click": "نقر مزدوج على عنصر",
  "desc.el.expand": "فتح قائمة",

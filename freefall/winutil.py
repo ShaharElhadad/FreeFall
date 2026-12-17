@@ -45,6 +45,9 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
     user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.LONG)
     user32.SetWindowLongW.restype = wintypes.LONG
     user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+    user32.IsIconic.argtypes = (wintypes.HWND,)
+    user32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
+    user32.BringWindowToTop.argtypes = (wintypes.HWND,)
     user32.IsWindow.argtypes = (wintypes.HWND,)
     user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
     user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
@@ -234,10 +237,42 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
         if fg_thread and fg_thread != cur:
             attached = bool(user32.AttachThreadInput(cur, fg_thread, True))
         try:
-            return bool(user32.SetForegroundWindow(hwnd))
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE: a minimised window comes back first
+            user32.BringWindowToTop(hwnd)
+            if user32.SetForegroundWindow(hwnd) and user32.GetForegroundWindow() == hwnd:
+                return True
+            # Windows lets a process take the foreground only if it sent the last input. A
+            # background process (an MCP server started by an agent) sends a mouse move of
+            # zero pixels, tagged as FreeFall's own, and asks again.
+            _nudge_input()
+            user32.SetForegroundWindow(hwnd)
+            for _ in range(10):
+                if user32.GetForegroundWindow() == hwnd:
+                    return True
+                time.sleep(0.02)
+            return False
         finally:
             if attached:
                 user32.AttachThreadInput(cur, fg_thread, False)
+
+    def _nudge_input() -> None:
+        from .winput import INJECTED_TAG
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("pad", ctypes.c_byte * 32)]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+        inp = INPUT(type=0)
+        inp.mi = MOUSEINPUT(0, 0, 0, 0x0001, 0, INJECTED_TAG)  # MOUSEEVENTF_MOVE, no movement
+        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 else:
     IS_MAC = sys.platform == "darwin"

@@ -325,13 +325,11 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
         def type_text(self, text: str, chunk_delay: float = 0.0) -> None:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
             batch: list[INPUT] = []
-
-            def flush():
-                _send(batch)
-                batch.clear()
-                if chunk_delay:
-                    time.sleep(chunk_delay)
-
+            # One character per SendInput, with a short pause. Typed characters arrive as
+            # VK_PACKET keys that the app turns into text when it reads them; an app busy for a
+            # moment (Windows 11 Notepad after a space) reads several queued ones as the last
+            # character ("FreeFall was here" became "FreeFall eeeeeeee"). Pacing prevents that.
+            pace = max(chunk_delay, 0.004)
             for ch in text:
                 if ch == "\n" or ch == "\t":
                     vk = 0x0D if ch == "\n" else 0x09
@@ -343,10 +341,9 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                         code = int.from_bytes(units[i : i + 2], "little")
                         batch.append(_kbd(0, code, KEYEVENTF_UNICODE))
                         batch.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-                if len(batch) >= 64:
-                    flush()
-            if batch:
-                flush()
+                _send(batch)
+                batch.clear()
+                time.sleep(pace)
 
         def cursor_pos(self) -> tuple[int, int]:
             pt = wintypes.POINT()

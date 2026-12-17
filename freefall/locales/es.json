@@ -39,6 +39,7 @@
  "desc.double_click": "Doble clic",
  "desc.drag": "Arrastrar",
  "desc.el.click": "Clic en un control",
+ "desc.el.clicking": "Pulsando {quoted}",
  "desc.el.collapse": "Cerrar una lista",
  "desc.el.double_click": "Doble clic en un control",
  "desc.el.expand": "Abrir una lista",
