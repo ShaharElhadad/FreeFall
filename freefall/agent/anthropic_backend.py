@@ -264,7 +264,12 @@ class AnthropicBackend(Backend):
         for r in results:
             content: list[dict] = [{"type": "text", "text": r.text or ("OK" if r.ok else "Failed")}]
             block = {"type": "tool_result", "tool_use_id": r.call_id, "content": content}
+            for t, mframe in getattr(r, "moments", []) or []:
+                content.append({"type": "text", "text": f"[During the actions, +{t:.1f}s (small preview):]"})
+                content.append(_image_block(mframe))
             if r.frame is not None:
+                if getattr(r, "moments", None):
+                    content.append({"type": "text", "text": "[The screen now; act on this one:]"})
                 content.append(_image_block(r.frame))
                 if self._member_names.get(r.call_id) not in ("screenshot", "zoom"):
                     self._auto_image_ids.add(r.call_id)

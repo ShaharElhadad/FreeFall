@@ -520,6 +520,8 @@ class CallResult:
     text: str = "OK"
     frame: Optional[Frame] = None
     acknowledged_safety_checks: list[dict] = field(default_factory=list)
+    # Moments the live view caught during the actions: (seconds after they began, small frame).
+    moments: list = field(default_factory=list)
 
 
 @dataclass

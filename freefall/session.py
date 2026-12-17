@@ -103,6 +103,7 @@ class Session:
         self.max_steps = max_steps
         self.pipeline = pipeline
         self.browser_text_first = True  # in browsers, keyboard/element steps report the page as text
+        self.live_view = True  # watch the screen while acting; wait for it to settle; report what happened
         self.describe: Callable = lambda action: action.describe()  # label shown to the user
         self.log = log or ActionLog(enabled=False)
         self.foreground = foreground
@@ -462,6 +463,7 @@ class _Batch:
         self.acted = False
         self.detail = False
         self.visual = False  # an action that needs a screenshot to check (pointer at coordinates, drawing)
+        self.live = None  # the live view, watching the screen while this batch acts
         self.early_count = 0
         self.ui_s = 0.0
         self._finishing = False
@@ -520,6 +522,7 @@ class _Batch:
             ack = call.safety_checks
 
         s._set_state(State.ACTING)
+        self._watch()
         res = CallResult(call.id, True, "OK", acknowledged_safety_checks=ack)
         for action in call.actions:
             if s._stop.is_set() or s._redirects:
@@ -554,6 +557,21 @@ class _Batch:
                 break
         return res
 
+    def _watch(self) -> None:
+        s = self.s
+        if self.live is not None or not s.live_view or not s.attach_screenshots:
+            return
+        if getattr(s.backend, "needs_frame_per_computer_call", False):
+            return  # OpenAI's computer tool takes one screenshot per call; no room for extra frames
+        from .screen import LiveView
+
+        self.live = LiveView(s.executor.capturer)
+        self.live.start()
+
+    def _stop_watching(self) -> list:
+        live, self.live = self.live, None
+        return live.stop() if live is not None else []
+
     def finish(self, calls: list[ToolCall]) -> list[CallResult]:
         self._finishing = True
         for c in calls:
@@ -568,8 +586,31 @@ class _Batch:
 
         computer_results = [r for r, c in zip(results, calls) if c.kind == "computer"]
         screen_results = [r for r, c in zip(results, calls) if c.kind in ("computer", "action")]
-        self._attach_screens(computer_results, screen_results)
+        try:
+            self._attach_screens(computer_results, screen_results)
+        finally:
+            self._stop_watching()  # whatever path was taken, the watcher stops with the batch
         return results
+
+    def _moments(self, frames: list, final) -> list:
+        """What the live view saw during the actions that is in neither the before nor the after."""
+        import io
+
+        from PIL import Image
+
+        from .geometry import FrameGeometry
+        from .screen import Frame, encode, moments, signature
+
+        try:
+            final_img = Image.open(io.BytesIO(final.jpeg))
+            picked = moments(frames, signature(final_img))
+        except Exception:
+            return []
+        out = []
+        for t, img in picked:
+            geo = FrameGeometry(final.geometry.monitor, img.width, img.height)
+            out.append((t, Frame(geo, encode(img, 70), img.width, img.height)))
+        return out
 
     def _text_result(self, last: CallResult) -> bool:
         """Browser, keyboard/element steps only: report the page as text, no screenshot."""
@@ -592,6 +633,7 @@ class _Batch:
         s = self.s
         needs_all = getattr(s.backend, "needs_frame_per_computer_call", False)
         if not screen_results or s._stop.is_set():
+            self._stop_watching()
             if needs_all:
                 for r in computer_results:
                     if r.frame is None:
@@ -607,10 +649,20 @@ class _Batch:
         if not (needs_all or (allowed and self.acted and last.frame is None)):
             return
         if self.acted:
-            time.sleep(self.speed.settle_seconds)  # let the UI react
+            if s.live_view:
+                from .screen import wait_settled
+
+                # continue as soon as the screen is still, rather than after a fixed pause
+                wait_settled(s.executor.capturer, max_s=max(self.speed.settle_seconds * 6, 0.6),
+                             min_s=min(self.speed.settle_seconds, 0.05))
+            else:
+                time.sleep(self.speed.settle_seconds)  # let the UI react
+        frames = self._stop_watching()
         if not needs_all and self._text_result(last):
             return
         frame = s.executor.screenshot()
+        if frames and not needs_all:
+            last.moments = self._moments(frames, frame)
         note = f" Screen after these actions is attached. Active window: {s.foreground().describe()}."
         if self.speed.ui_auto and s.executor.ui_available and self.acted:
             t0 = time.perf_counter()

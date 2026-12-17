@@ -85,6 +85,7 @@ class Controller(QObject):
         self.executor.on_annotate = lambda marks, clear: self.bridge.annotate.emit(marks, clear)
         self._apply_mouse_speed(settings.mouse_speed)
         self.session.browser_text_first = settings.browser_text_first
+        self.session.live_view = settings.live_view
         self._return_focus_to = 0
         self._own_hwnds: list[int] = []
         self._last_request = ""
