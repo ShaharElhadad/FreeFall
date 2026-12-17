@@ -5,9 +5,29 @@
   </picture>
 </p>
 
-# FreeFall: voice-controlled computer use for Windows
+# FreeFall: eyes and hands on your computer for any AI agent
+
+FreeFall lets an AI agent see your screen and use your apps: it reads windows and web pages,
+clicks, types, scrolls and switches apps, while you watch and can stop it with `Esc` at any moment.
+Connect it to **Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI or an agent you build**
+over MCP, with no API key of its own, or talk to it directly with your voice.
 
 ![FreeFall at work: the command bar asks for approval before sending an email](docs/preview.png)
+
+### Connect it in one line
+
+| Agent | Run in a terminal |
+|---|---|
+| Claude Code | `claude mcp add --scope user freefall -- freefall-mcp` |
+| Codex | `codex mcp add freefall -- freefall-mcp` |
+| Every agent on this computer | `freefall-mcp setup` |
+| **An agent you are building** | Tell Claude Code or Codex in its project: *"Connect the FreeFall MCP server to the AI agent in this project. Run `freefall-mcp prompt` and follow what it prints."* |
+
+Download the installer from [Releases](https://github.com/ShaharElhadad/FreeFall/releases/latest).
+Windows 10/11 today; macOS support is in progress. Details: [docs/MCP.md](docs/MCP.md).
+
+[![CI](https://github.com/ShaharElhadad/FreeFall/actions/workflows/windows.yml/badge.svg)](https://github.com/ShaharElhadad/FreeFall/actions/workflows/windows.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 **עברית למטה · English below**
 
@@ -90,7 +110,7 @@ It is an original, clean-room build modelled on the publicly described behaviour
 ### Features
 
 - **Designed UI.** Implements the FreeFall design from Figma: a floating capsule with a detached mic, a status circle whose colour is the meaning (blue AI, orange needs approval, green done, red error), state cards (live transcript with voice bars, working steps, slide-to-approve, done, error), and a blue "pointer with tag" AI cursor. Light, dark or match Windows; Hebrew right-to-left by default, English optional; Heebo font bundled (OFL).
-- **First-run onboarding and settings.** Five onboarding steps (welcome, AI and key, mic test and language, look and shortcut, safety) and a settings window whose changes apply immediately.
+- **First-run onboarding and settings.** Five onboarding steps (welcome, connect your agents in one line, mic test and language, look and shortcut, safety) and a settings window whose changes apply immediately.
 - **Speak or type.** `Ctrl+Alt+Space` summons the command bar. The mic listens continuously, with automatic end-of-utterance detection (ElevenLabs Scribe, OpenAI transcription or offline faster-whisper). Replies can be read aloud with an ElevenLabs voice, falling back to the Windows voice.
 - **Real-time control.** In-memory screenshots (mss), raw `SendInput` injection, Unicode typing (any language, any keyboard layout), and per-monitor DPI-correct coordinates.
 - **Live corrections.** A new instruction cancels the in-flight model request, skips the rest of the current action batch, and goes to the model as a correction.
