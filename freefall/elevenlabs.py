@@ -77,6 +77,33 @@ class ElevenLabs:
         self._raise(last, "transcription")
         return ""
 
+    def transcribe_file(self, path: str, language: str = "", model: str = "", diarize: bool = False,
+                        timestamps: bool = False) -> dict:
+        """A recording (audio or video file) -> the Scribe response: text, and with
+        timestamps/diarize the words with start, end and speaker_id."""
+        models = [model] if model else []
+        models += [m for m in STT_MODELS if m not in models]
+        last: Optional[httpx.Response] = None
+        import os
+
+        name = os.path.basename(path)
+        for m in models:
+            data = {"model_id": m, "tag_audio_events": "false", "diarize": "true" if diarize else "false",
+                    "timestamps_granularity": "word" if (timestamps or diarize) else "none"}
+            if language:
+                data["language_code"] = language
+            with open(path, "rb") as f:
+                r = self._http.post("/v1/speech-to-text", data=data, files={"file": (name, f)},
+                                    timeout=httpx.Timeout(900.0, connect=30.0))
+            if r.status_code == 200:
+                return r.json()
+            last = r
+            if not self._model_rejected(r):
+                break
+        assert last is not None
+        self._raise(last, "transcription")
+        return {}
+
     # ----------------------------------------------------------- text-to-speech
 
     def synthesize(self, text: str, voice_id: str, model: str = "", language: str = "") -> np.ndarray:

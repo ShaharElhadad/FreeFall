@@ -54,6 +54,8 @@ More control:
   `element_action` (set_value fills a field instantly, invoke presses a button). In a browser,
   `navigate` + `read_page` read the page as text, which is much cheaper than screenshots.
 - Add observe="screenshot" (or "page" in a browser) to an action to see the result in the same call.
+- `listen` hears the user through the microphone; `transcribe` turns a recording (voice message,
+  meeting, video) into text, with speakers and timestamps when asked.
 - `draw_shape` draws SVG or a traced picture precisely; `trace_shape` copies a logo from the screen or a file.
 - The user sees a glowing border and your pointer, and can press Esc to stop you. If a call says the
   user stopped you, stop and ask them before doing anything else.
@@ -453,6 +455,54 @@ def build_server(desktop: Desktop):
         return await call("trace_shape", lambda: d.act(a))
 
     @server.tool()
+    async def transcribe(
+        file: Annotated[str, Field(description="Path to a recording: audio or video (mp3, m4a, wav, ogg, opus, "
+                                               "mp4, webm, mov...), e.g. a voice message or a meeting")],
+        language: Annotated[str, Field(description="Language code such as \"he\" or \"en\"; empty = detect")] = "",
+        speakers: Annotated[bool, Field(description="Separate who said what (Speaker 1, Speaker 2...)")] = False,
+        timestamps: Annotated[bool, Field(description="Add [mm:ss] before each line")] = False,
+    ) -> list:
+        """Transcribe a recording to text, in any language. With ElevenLabs it can also tell the
+        speakers apart and add timestamps."""
+        from .transcribe import TranscribeError, transcribe_file
+
+        def run():
+            t0 = time.monotonic()
+            try:
+                t = transcribe_file(file, language, speakers, timestamps, settings=d.settings)
+            except TranscribeError as e:
+                raise ToolFailure(str(e)) from None
+            body = t.render(timestamps, speakers) or "(no speech found)"
+            note = f"[Transcribed with {t.engine} in {time.monotonic() - t0:.0f}s"
+            note += f", language {t.language}]" if t.language else "]"
+            if speakers and t.engine != "ElevenLabs":
+                note += " (telling speakers apart needs ElevenLabs)"
+            return [f"{note}\n{body}"]
+        return await call("transcribe", run)
+
+    @server.tool()
+    async def listen(
+        max_seconds: Annotated[float, Field(ge=3, le=300, description="Longest recording")] = 60,
+        wait_seconds: Annotated[float, Field(ge=2, le=60, description="How long to wait for the user to start")] = 15,
+        language: Annotated[str, Field(description="Language code; empty = the user's language setting")] = "",
+    ) -> list:
+        """Listen to the user through the microphone and return what they said, as text. Recording
+        stops when they pause. The screen shows that you are listening; nothing is stored."""
+        from .transcribe import TranscribeError, listen as listen_mic
+
+        def run():
+            d.signals("state", ("listening",))
+            try:
+                text = listen_mic(language, max_seconds, wait_seconds, settings=d.settings,
+                                  should_stop=lambda: d._stopped)
+            except TranscribeError as e:
+                raise ToolFailure(str(e)) from None
+            except Exception as e:  # no microphone, device busy...
+                raise ToolFailure(f"Could not record from the microphone: {e}") from None
+            return [f"The user said: {text}" if text else "The user did not say anything."]
+        return await call("listen", run)
+
+    @server.tool()
     async def list_windows() -> list:
         """The open windows (title and app), front to back."""
         return await call("list_windows", lambda: [_windows_text()])
@@ -634,6 +684,7 @@ class _Ui:
         self.app = QApplication.instance() or QApplication([])
         self.app.setQuitOnLastWindowClosed(False)
         self.glow = ScreenGlow()
+        self.glow.glow_states = set(self.glow.glow_states) | {"listening"}
         screen = QGuiApplication.primaryScreen()
         g = screen.geometry()
         dpr = screen.devicePixelRatio() or 1.0

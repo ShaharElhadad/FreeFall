@@ -32,6 +32,8 @@ def pointer_path(scale: float = 1.0) -> QPainterPath:
 
 
 class ScreenGlow(QWidget):
+    glow_states = GLOW_STATES  # a copy per instance can add states (the MCP server adds "listening")
+
     def __init__(self):
         super().__init__(None)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput)
@@ -69,7 +71,7 @@ class ScreenGlow(QWidget):
 
     def set_state(self, state: str) -> None:
         self.state = state
-        if state in GLOW_STATES:
+        if state in self.glow_states:
             self._show()
         elif self._cursor is None:
             self._timer.stop()
@@ -88,14 +90,14 @@ class ScreenGlow(QWidget):
 
     def _tick(self) -> None:
         self._t += 0.016
-        if self._cursor and self.state in GLOW_STATES:
+        if self._cursor and self.state in self.glow_states:
             # While the agent works, its pointer stays where it last acted
             # (the real cursor has gone back to the user).
             x, y, _t0, label = self._cursor
             self._cursor = (x, y, time.monotonic() - CURSOR_HOLD * 0.5, label)
         elif self._cursor and time.monotonic() - self._cursor[2] > CURSOR_HOLD + 0.4:
             self._cursor = None
-        if self.state not in GLOW_STATES and self._cursor is None:
+        if self.state not in self.glow_states and self._cursor is None:
             self._timer.stop()
             self.hide()
         self.update()
@@ -105,7 +107,7 @@ class ScreenGlow(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        if self.state in GLOW_STATES:
+        if self.state in self.glow_states:
             self._paint_glow(p, QColor(BLOOMS[STATE_BLOOM[self.state]][1]))
         if self._cursor:
             self._paint_cursor(p)

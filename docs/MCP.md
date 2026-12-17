@@ -100,11 +100,19 @@ connect over HTTP can use `freefall-mcp --transport streamable-http --port 8765`
 | `ui_elements`, `element_action` | Controls of any app by id: fill a field instantly, press a button without the mouse |
 | `read_page`, `navigate` | Web pages as text (headings, links, buttons, fields with ids), straight from the browser |
 | `draw_shape`, `trace_shape`, `draw_path` | Draw SVG or a traced picture precisely, or freehand strokes |
+| `listen` | Hear the user through the microphone; returns what they said (stops when they pause) |
+| `transcribe` | A recording (voice message, meeting, video) to text, with speakers and timestamps on request |
 | `zoom`, `wait` | Read small text; wait for something to load |
 | `list_windows`, `focus_window`, `open` | Find and switch windows; open apps, files and URLs |
 
 Every action returns what changed: by default (`observe="auto"`) the web page as text in a browser.
 `observe="screenshot"` returns the screen instead, `"none"` nothing.
+
+## Transcription
+
+`listen` and `transcribe` use FreeFall's speech engines, the first one available: ElevenLabs (also tells
+speakers apart and adds timestamps), OpenAI, or local Whisper. Add a key in FreeFall's settings (Voice),
+or `pip install faster-whisper` for offline transcription. Audio is never stored.
 
 ## Safety
 
