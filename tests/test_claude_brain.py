@@ -77,3 +77,23 @@ def test_step_labels():
     assert claude_brain.describe_tool("mcp__freefall__click", {"target": "Send"}, tr, q) == "Clicking “Send”"
     assert claude_brain.describe_tool("mcp__freefall__read", {}, tr, q) == "Reading the screen"
     assert claude_brain.describe_tool("mcp__freefall__open", {"target": "notepad"}, tr, q) == "Opening “notepad”"
+
+
+def test_a_correction_goes_into_the_running_request(fake_claude):
+    replies = []
+    got = threading.Event()
+    brain = claude_brain.ClaudeBrain(on_step=lambda n, a: None,
+                                     on_reply=lambda t: (replies.append(t), got.set() if len(replies) == 2 else None),
+                                     on_error=lambda e: None, mcp_command=["freefall-mcp"], model="claude-sonnet-5-5")
+    try:
+        brain.submit("send it")
+        pid = brain.proc.pid
+        brain.correct("no, the other one")
+        assert got.wait(15)
+        assert brain.proc.pid == pid  # the same Claude Code: nothing restarted
+        assert replies[1] == "done: The user, while you work: no, the other one"
+        cmd = brain._command()
+        assert cmd[cmd.index("--model") + 1] == "claude-sonnet-5-5"
+        assert cmd[cmd.index("--setting-sources") + 1] == "project,local"  # the user's hooks stay out
+    finally:
+        brain.close()

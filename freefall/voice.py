@@ -37,7 +37,7 @@ class Segmenter:
     speech is followed by enough silence.
     """
 
-    def __init__(self, silence_ms: int = 700, min_speech_ms: int = 250, max_ms: int = 30000,
+    def __init__(self, silence_ms: int = 500, min_speech_ms: int = 250, max_ms: int = 30000,
                  preroll_ms: int = 300, sensitivity: float = 3.0):
         self.silence_frames = silence_ms // FRAME_MS
         self.min_speech_frames = min_speech_ms // FRAME_MS
@@ -151,7 +151,7 @@ class LocalWhisperTranscriber(Transcriber):
     def transcribe(self, pcm, language=""):
         from . import localstt
 
-        return localstt.transcribe_pcm(pcm, language, self.model)
+        return localstt.transcribe_pcm(pcm, language, self.model, fast=True)  # greedy: a command, not a recording
 
     def preview(self, pcm, language=""):
         from . import localstt

@@ -61,6 +61,8 @@ More control:
 - `listen` hears the user through the microphone; `transcribe` turns a recording (voice message,
   meeting, video) into text, with speakers and timestamps when asked.
 - `draw_shape` draws SVG or a traced picture precisely; `trace_shape` copies a logo from the screen or a file.
+  When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being
+  drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.
 - The user sees a glowing border and your pointer, and can press Esc to stop you. If a call says the
   user stopped you, stop and ask them before doing anything else.
 - Ask the user before consequential actions (sending, buying, deleting, changing settings), never type
@@ -454,7 +456,8 @@ def build_server(desktop: Desktop):
     @server.tool()
     async def paste(text: str, observe: Observe = "auto") -> list:
         """Paste text into the focused field in one step (the user's clipboard is restored).
-        Best for long text, code, tables (tab-separated) and exact content."""
+        Best for long text, code, tables (tab-separated) and exact content. Not for drawings:
+        draw those with draw_shape so the user watches, unless they ask to paste them."""
         return await call("paste", lambda: d.act(Action("paste", text=text), observe))
 
     @server.tool()

@@ -318,7 +318,8 @@ class Controller(QObject):
             b = self.bridge
             cmd = server_command()
             self.brain = ClaudeBrain(on_step=lambda n, a: b.cc_step.emit(n, a), on_reply=b.reply_ready.emit,
-                                     on_error=b.error_raised.emit, mcp_command=cmd)
+                                     on_error=b.error_raised.emit, mcp_command=cmd,
+                                     model=self.settings.claude_code_model)
         return self.brain
 
     def _cc_submit(self, text: str) -> None:
@@ -359,7 +360,11 @@ class Controller(QObject):
             text = tr("files.only")
         self._give_focus_back()
         if self._use_claude_code():
-            self._cc_submit(text + "".join(f"\n(Attached file: {f})" for f in files))
+            full = text + "".join(f"\n(Attached file: {f})" for f in files)
+            if self.brain is not None and self.brain.busy:
+                self.brain.correct(full)  # typed while it works: a live correction
+                return
+            self._cc_submit(full)
             return
         self.session.submit(text, files)
 
@@ -397,7 +402,10 @@ class Controller(QObject):
             self.overlay.show_listening(text)
         if self._use_claude_code():
             if self.brain is not None and self.brain.busy:
-                self.brain.stop()  # a correction while it works: stop, then the new request
+                # said while it works: a live correction, taken at its next step (nothing restarts)
+                self.overlay.show_user(text)
+                self.brain.correct(text)
+                return
             self._cc_submit(text)
             return
         self.session.submit(text, self.overlay.take_files())
@@ -540,6 +548,9 @@ class Controller(QObject):
             self._apply_mouse_speed(s.mouse_speed)
         elif key == "typing_style":
             self.executor.typing_style = s.typing_style
+        elif key == "model" and self.brain is not None:
+            self.brain.model = s.claude_code_model
+            self.brain.new_conversation()  # the next request starts Claude Code with the new model
         elif key == "browser_text_first":
             self.session.browser_text_first = s.browser_text_first
         elif key == "speed":

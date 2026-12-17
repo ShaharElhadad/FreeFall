@@ -23,6 +23,7 @@ PROMPT = """You are the brain of FreeFall's command bar: the user speaks or type
 computer, and you do it with the freefall tools (they see the screen and act on it).
 - Act; don't explain what you will do. Read the screen as text (read) before acting; act on controls by \
 their names (click target=, type_text into=); take a screenshot only when text is not enough.
+- When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.
 - Before sending, buying, deleting, posting or changing settings for the user, ask them first.
 - When done, answer in one or two short sentences, in the language the user wrote in (Hebrew if they \
 wrote Hebrew). No markdown."""
@@ -77,6 +78,7 @@ class ClaudeBrain:
         self.on_step, self.on_reply, self.on_error = on_step, on_reply, on_error
         self.mcp_command = mcp_command
         self.model = model  # "" = the model the user chose in Claude Code
+        self.effort = "medium"  # quick to start acting; the bar is a conversation, not a long job
         self.proc: Optional[subprocess.Popen] = None
         self.session_id: Optional[str] = None
         self.busy = False
@@ -97,7 +99,11 @@ class ClaudeBrain:
                                                       "env": {"FREEFALL_TOP_LABEL": "0"}}}})
         args = [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--mcp-config", mcp, "--strict-mcp-config", "--allowedTools", "mcp__freefall",
+                # the user's own hooks and plugins stay out: they added steps (and seconds) to every request
+                "--setting-sources", "project,local",
                 "--append-system-prompt", PROMPT]
+        if self.effort:
+            args += ["--effort", self.effort]
         if self.model:
             args += ["--model", self.model]
         if self.session_id:
@@ -141,6 +147,23 @@ class ClaudeBrain:
             except OSError as e:
                 self.busy = False
                 self.on_error(f"Claude Code stopped: {e}")
+
+    def correct(self, text: str) -> None:
+        """Something the user said while Claude Code works: it goes into the running request
+        (taken at its next step), not a new one, so nothing restarts."""
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None or not self.busy:
+                pass
+            else:
+                msg = {"type": "user", "message": {"role": "user", "content": [
+                    {"type": "text", "text": f"The user, while you work: {text}"}]}}
+                try:
+                    self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+                    self.proc.stdin.flush()
+                    return
+                except OSError:
+                    pass
+        self.submit(text)
 
     def stop(self) -> None:
         """Stop the current request now. The conversation continues with the next one."""

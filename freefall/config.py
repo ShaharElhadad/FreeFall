@@ -73,6 +73,7 @@ class Settings:
 
     # Control & safety
     hotkey_summon: str = "ctrl+space"
+    claude_code_model: str = "claude-sonnet-5-5"  # the bar's brain when it works through Claude Code ("" = Claude Code's own choice)
     typing_style: str = "type"  # desktop apps on Windows: "type" (letter by letter, checked) or "paste"
     pause_on_user_input: bool = False  # a physical click or keypress pauses the agent
     live_view: bool = True  # watch the screen while acting (what happened in between, settle detection)
