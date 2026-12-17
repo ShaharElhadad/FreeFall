@@ -58,15 +58,15 @@ def open_in_chrome(url: str) -> None:
                     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
                     str(Path.home() / r"AppData\Local\Google\Chrome\Application\chrome.exe")):
             if exe and Path(exe).exists():
-                subprocess.Popen([exe, "--new-window", url])
+                subprocess.Popen([exe, url])  # a new tab in the open window
                 return
         raise SystemExit("Chrome was not found")
     if sys.platform == "darwin":
-        subprocess.Popen(["open", "-na", "Google Chrome", "--args", "--new-window", url])
+        subprocess.Popen(["open", "-a", "Google Chrome", url])
         return
     for exe in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
         if shutil.which(exe):
-            subprocess.Popen([exe, "--new-window", "--force-renderer-accessibility", url])
+            subprocess.Popen([exe, "--force-renderer-accessibility", url])
             return
     raise SystemExit("Chrome was not found")
 

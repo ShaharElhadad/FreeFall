@@ -432,7 +432,7 @@ class Executor:
             return self._trace(a)
         if k == "navigate":
             with self._keyboard_focus():
-                return self._navigate(a.text or "")
+                return self._navigate(a.text or "", new_tab=a.element_action == "new_tab")
         if k == "shape":
             return self._draw_shape(a)
         return ActionResult(False, f"Unsupported action: {k}")
@@ -484,8 +484,9 @@ class Executor:
             text += "\n(Use element_action with these ids; elements marked (below) are scrolled to automatically.)"
         return ActionResult(True, text)
 
-    def _navigate(self, url: str) -> ActionResult:
-        """Open a URL in the active browser tab: address bar, paste, Enter, wait for the page."""
+    def _navigate(self, url: str, new_tab: bool = False) -> ActionResult:
+        """Open a URL in the active browser tab (or a new tab of the same window): address bar,
+        paste, Enter, wait for the page."""
         from .uia import is_browser
 
         fg = self.foreground()
@@ -493,7 +494,12 @@ class Executor:
             return ActionResult(False, f"The active window is not a browser ({fg.describe()}). Open or switch to one first.")
         before = self.inspector.page_info(fg.hwnd)[1] if self.ui_available else ""
         d = self.driver
-        d.press_combo(["ctrl"], "l", 1)
+        if new_tab:
+            d.press_combo(["cmd" if sys.platform == "darwin" else "ctrl"], "t", 1)  # the address bar has focus
+            time.sleep(0.25)
+            before = ""
+        else:
+            d.press_combo(["ctrl"], "l", 1)
         time.sleep(0.08)
         r = self._paste(url)
         if not r.ok:
