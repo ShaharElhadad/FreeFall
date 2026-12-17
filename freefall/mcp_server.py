@@ -156,8 +156,8 @@ class Desktop:
             time.sleep(self.ex.speed.settle_seconds if self.ex.speed else 0.2)
             out.extend(self.screenshot())
         elif observe == "page":
-            time.sleep(0.2)
-            page = self.ex.page_snapshot("interactive", limit_chars=8000)
+            time.sleep(0.35)  # let the page react
+            page = self.ex.page_snapshot("all", limit_chars=8000)  # controls and the text, e.g. messages
             out.append(page or "(No page found in the active window.)")
         return out
 
