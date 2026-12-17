@@ -97,6 +97,7 @@ class Desktop:
         from .config import mouse_travel_s
 
         self.ex.travel_s = mouse_travel_s(s.mouse_speed)  # the pointer glides, as with FreeFall's own agent
+        self.ex.typing_style = s.typing_style
         self.ex.should_abort = lambda: self._stopped
         self.ex.on_annotate = lambda marks, clear: self.signals("annotate", (marks, clear))
         self.log = ActionLog(s.keep_action_log)
@@ -250,6 +251,23 @@ class Desktop:
         fixed = self._verify_field(target, el, text)
         if fixed:
             out[0] += " " + fixed
+        return out
+
+    def type_here(self, text: str, kind: str, observe: Observe) -> list:
+        """Type where the cursor is, then check that the focused field shows it."""
+        out = self.act(Action(kind, text=text), observe)
+        if self._in_browser() or not self.ex.ui_available or not text.strip():
+            return out
+        try:
+            self.ex.ui_snapshot(limit=400)
+            focused = next((e for e in self.ex.inspector.elements.values() if e.focused and e.value is not None), None)
+        except Exception:
+            focused = None
+        if focused is not None and not focused.password and text.strip() not in focused.value:
+            name = f' into="{focused.name}"' if focused.name else ""
+            out.insert(1, f"Warning: the focused field now shows {focused.value[-80:]!r}, not the text you typed; "
+                          f"this app may have changed it. Fix it with type_text(text=...,{name or ' into=<field name>'})"
+                          ", which fills the field directly.")
         return out
 
     def _fill_directly(self, el, text: str, target: str, observe: Observe):
@@ -414,7 +432,7 @@ def build_server(desktop: Desktop):
         if into:
             return await call("type_text", lambda: d.type_into(text, into, observe))
         kind = "paste" if len(text) > 200 else "type"
-        return await call("type_text", lambda: d.act(Action(kind, text=text), observe))
+        return await call("type_text", lambda: d.type_here(text, kind, observe))
 
     @server.tool()
     async def read() -> list:
@@ -884,6 +902,8 @@ class _Ui:
     def _show_presence(self, state: str) -> None:
         from .ui.theme import STATE_BLOOM
 
+        if os.environ.get("FREEFALL_TOP_LABEL") == "0":
+            return  # started by FreeFall's own bar, which shows the steps itself
         if state == "listening":
             text = self.tr("mcp.listening", agent=self._agent())
         elif self.step:

@@ -175,7 +175,8 @@ class SettingsWindow(QWidget):
         self._load_agent_status()
 
         # AI
-        self.provider = Select([("anthropic", "Claude (Anthropic)"), ("openai", "OpenAI")], s.provider, 240)
+        self.provider = Select([("claude_code", tr("st.provider_cc")), ("anthropic", "Claude API"),
+                                ("openai", "OpenAI API")], s.provider, 240)
         self.provider.currentIndexChanged.connect(lambda _i: self._provider_changed())
         self.model = LineField(s.anthropic_model if s.provider == "anthropic" else s.openai_model)
         self.model.setText(s.anthropic_model if s.provider == "anthropic" else s.openai_model)
@@ -202,6 +203,7 @@ class SettingsWindow(QWidget):
             row(tr("st.speed"), self.speed, tr("st.speed_desc")),
         ])
         self._refresh_key_chip()
+        self._key_rows_enabled()
 
         # voice
         self.recognizer = Select([("auto", tr("rec.auto")), ("local", tr("rec.local")), ("elevenlabs", tr("rec.elevenlabs")),
@@ -247,6 +249,8 @@ class SettingsWindow(QWidget):
         self.mouse_speed = Segmented([("deliberate", tr("mouse.deliberate")), ("balanced", tr("mouse.balanced")),
                                       ("fast", tr("mouse.fast"))], s.mouse_speed)
         self.mouse_speed.changed.connect(lambda v: self._set("mouse_speed", v))
+        self.typing = Segmented([("type", tr("typing.type")), ("paste", tr("typing.paste"))], s.typing_style)
+        self.typing.changed.connect(lambda v: self._set("typing_style", v))
         self.bg_pointer = Toggle(s.background_pointer)
         self.bg_pointer.toggled.connect(lambda v: self._set("background_pointer", v))
         self.return_cursor = Toggle(s.return_cursor)
@@ -272,6 +276,7 @@ class SettingsWindow(QWidget):
             row(tr("ob.look.hotkey"), hotkey_view(s.hotkey_summon), tr("ob.look.hotkey_desc")),
             row(tr("ob.safe.pause"), self.pause, tr("ob.safe.pause_desc")),
             row(tr("st.mouse_speed"), self.mouse_speed, tr("st.mouse_speed_desc")),
+            row(tr("st.typing"), self.typing, tr("st.typing_desc")),
             row(tr("st.bg_pointer"), self.bg_pointer, tr("st.bg_pointer_desc")),
             row(tr("st.return_cursor"), self.return_cursor, tr("st.return_cursor_desc")),
             row(tr("ob.safe.confirm"), self.confirm, tr("ob.safe.confirm_desc")),
@@ -451,6 +456,7 @@ class SettingsWindow(QWidget):
         self.s.provider = prov
         self.model.setText(self.s.anthropic_model if prov == "anthropic" else self.s.openai_model)
         self._refresh_key_chip()
+        self._key_rows_enabled()
         self.s.save()
         self.changed.emit(self.s, "provider")
 
@@ -465,9 +471,14 @@ class SettingsWindow(QWidget):
         self.s.save()
         self.changed.emit(self.s, "model")
 
+    def _key_rows_enabled(self) -> None:
+        own = self.s.provider != "claude_code"  # Claude Code needs no model name or key here
+        self.model.setEnabled(own)
+        self.key.setEnabled(own)
+
     def _key_changed(self):
         text = self.key.text().strip()
-        if not text:
+        if not text or self.s.provider == "claude_code":
             return
         try:
             set_api_key(self.s.provider, text)

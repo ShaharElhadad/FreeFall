@@ -31,6 +31,7 @@ class Bridge(QObject, SessionEvents):
     selftest_done = Signal(str)
     update_result = Signal(object)
     update_downloaded = Signal(str)
+    cc_step = Signal(str, object)  # Claude Code used one of FreeFall's tools (from its reader thread)
 
     # SessionEvents ---------------------------------------------------------
     def state(self, state: State, detail: str = "") -> None:

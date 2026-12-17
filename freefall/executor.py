@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -14,6 +15,10 @@ from .screen import Frame, ScreenCapturer
 from .speed import SpeedProfile
 from .uia import Inspector, format_elements, make_inspector
 from .winput import InputDriver
+
+# Terminals: typed text stays typed (Ctrl+V may mean something else there).
+TERMINALS = {"windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe",
+             "wezterm-gui.exe", "alacritty.exe", "putty.exe", "mintty.exe", "wsl.exe", "bash.exe", "kitty.exe"}
 
 
 class ActionBlocked(Exception):
@@ -73,6 +78,7 @@ class Executor:
         self.on_annotate: Callable[[list, bool], None] = lambda marks, clear: None
         # Mouse speed: the drawn pointer glides this long to each point before acting.
         self.travel_s = 0.0
+        self.typing_style = "type"  # in desktop apps on Windows: "type" (letter by letter, checked) or "paste"
         self.target_hwnd = 0  # the top-level window the agent works in
         self.last_background = False  # whether the latest pointer action went in the background
 
@@ -364,8 +370,31 @@ class Executor:
 
         if k == "type":
             assert self.speed is not None
+            text = a.text or ""
+            if self._desktop_app_typing(text):
+                with self._keyboard_focus():
+                    # Only a text field or document can be checked (or pasted into). Anything else
+                    # (a list that picks an item as you type its name) gets plain typing, as before.
+                    reader = self.inspector.focused_text() if self.ui_available else None
+                    if reader is not None and self.typing_style == "paste":
+                        r = self._paste(text)
+                        return ActionResult(r.ok, "Typed." if r.ok else r.text)
+                    if reader is not None:
+                        # Letter by letter, each checked. Characters outside the basic plane (emoji)
+                        # are pasted: Notepad drops the first UTF-16 half of a typed emoji.
+                        run = ""
+                        for ch in text + "\0":
+                            if ch != "\0" and ord(ch) <= 0xFFFF:
+                                run += ch
+                                continue
+                            if run:
+                                d.type_text(run, 0.0, settle=self._settle_on(reader))
+                                run = ""
+                            if ch != "\0":
+                                self._paste(ch, settle=self._settle_on(reader))
+                        return ActionResult(True)
             with self._keyboard_focus():
-                d.type_text(a.text or "", self.speed.type_chunk_delay)
+                d.type_text(text, self.speed.type_chunk_delay)
             return ActionResult(True)
 
         if k == "path":
@@ -615,7 +644,37 @@ class Executor:
 
     # -- clipboard -------------------------------------------------------------
 
-    def _paste(self, text: str) -> ActionResult:
+    @staticmethod
+    def _settle_on(reader, timeout: float = 0.4):
+        """After each key: wait until the text's length changes (the character arrived)."""
+        state = {"n": reader()}
+
+        def settle() -> bool:
+            """True once the character is in the text; False if it did not arrive in time."""
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                n = reader()
+                if n != state["n"]:
+                    state["n"] = n
+                    return True
+                time.sleep(0.002)
+            return False
+        return settle
+
+    def _desktop_app_typing(self, text: str) -> bool:
+        """On Windows, typing into a desktop app is checked letter by letter (or pasted).
+        Apps that take typed keys asynchronously (Windows 11 Notepad) read them late, with the
+        wrong Shift state and Unicode packets all turned into the last character, so typed text
+        came out as "The ggggg ggggg ggg". Browsers take typed keys well, and in a terminal
+        Ctrl+V can mean something else: they keep plain typing."""
+        if sys.platform != "win32" or len(text) < 2 or type(self.driver).__name__ != "WindowsInputDriver":
+            return False
+        from .uia import is_browser
+
+        process = (self.foreground().process or "").lower()
+        return bool(process) and not is_browser(process) and process not in TERMINALS
+
+    def _paste(self, text: str, settle=None) -> ActionResult:
         d = self.driver
         try:
             previous = d.clipboard_get()
@@ -625,8 +684,17 @@ class Executor:
             d.clipboard_set(text)
         except Exception as e:
             return ActionResult(False, f"Could not use the clipboard ({e}); type the text instead.")
-        d.press_combo(["ctrl"], "v")
-        time.sleep(0.3)  # the target app reads the clipboard asynchronously
+        if settle is not None:
+            # hold Ctrl+V until the text is in: Windows 11 Notepad reads Ctrl late, and typed "v"
+            d.key("ctrl", True)
+            d.key("v", True)
+            settle()
+            d.key("v", False)
+            d.key("ctrl", False)
+            time.sleep(0.05)
+        else:
+            d.press_combo(["ctrl"], "v")
+            time.sleep(0.5)  # the target app reads the clipboard asynchronously
         if previous is not None:
             try:
                 d.clipboard_set(previous)

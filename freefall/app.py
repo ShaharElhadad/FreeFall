@@ -86,6 +86,7 @@ class Controller(QObject):
         self.executor.background_pointer = settings.background_pointer
         self.executor.on_annotate = lambda marks, clear: self.bridge.annotate.emit(marks, clear)
         self._apply_mouse_speed(settings.mouse_speed)
+        self.executor.typing_style = settings.typing_style
         self.session.browser_text_first = settings.browser_text_first
         self.session.live_view = settings.live_view
         self._return_focus_to = 0
@@ -95,6 +96,7 @@ class Controller(QObject):
         self._onboarding: Optional[Onboarding] = None
         self._level_listeners: list = []
         self._pending_update = None
+        self.brain = None  # Claude Code, when it is FreeFall's brain
         self._connect()
         self._tray()
         self._place_windows()
@@ -151,11 +153,12 @@ class Controller(QObject):
         b.heard_partial.connect(self._on_heard_partial)
         b.voice_error.connect(lambda m: o.show_detail(m))
         b.hotkey.connect(self.toggle)
-        b.escape.connect(self.session.stop)
+        b.escape.connect(self._stop_all)
+        b.cc_step.connect(self._on_cc_step)
         b.user_input.connect(self._on_user_input)
 
         o.submitted.connect(self._on_typed)
-        o.stop_clicked.connect(self.session.stop)
+        o.stop_clicked.connect(self._stop_all)
         o.mic_toggled.connect(self._set_voice)
         o.speed_changed.connect(self._on_speed)
         o.approve_clicked.connect(lambda: self.session.answer_confirmation(True))
@@ -199,6 +202,8 @@ class Controller(QObject):
 
     def start(self) -> None:
         self.hooks.start()
+        if self._use_claude_code():
+            QTimer.singleShot(3000, lambda: self._claude().warm_up())  # ready before the first request
         QTimer.singleShot(1500, self._report_hook_error)
         if self.settings.check_updates:
             QTimer.singleShot(20000, lambda: self.check_updates(False))
@@ -259,6 +264,8 @@ class Controller(QObject):
         self.overlay.hide()
 
     def quit(self) -> None:
+        if self.brain is not None:
+            self.brain.close()
         self.session.stop()
         self._set_voice(False)
         self.hooks.stop()
@@ -279,12 +286,81 @@ class Controller(QObject):
             self._last_request = text
             self.overlay.show_user(text)
 
+    def _has_agent_key(self) -> bool:
+        """Whether FreeFall's own agent can reach its AI provider (a key, or a sign-in)."""
+        import os
+
+        if self.settings.provider == "openai":
+            return bool(get_api_key("openai") or os.environ.get("OPENAI_API_KEY"))
+        if get_api_key("anthropic") or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+            return True
+        from pathlib import Path
+
+        return any((Path(d) / "anthropic").is_dir() for d in (
+            os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config", os.environ.get("APPDATA") or ""))  # ant auth login
+
+    def _use_claude_code(self) -> bool:
+        """FreeFall's bar works through Claude Code (the user's subscription) unless the user
+        chose FreeFall's own agent and gave it a key."""
+        from . import claude_brain
+
+        if self.settings.provider == "claude_code":
+            return claude_brain.available()
+        return not self._has_agent_key() and claude_brain.available()
+
+    def _claude(self):
+        if self.brain is None:
+            import sys as _sys
+
+            from .claude_brain import ClaudeBrain
+            from .mcp_setup import server_command
+
+            b = self.bridge
+            cmd = server_command()
+            self.brain = ClaudeBrain(on_step=lambda n, a: b.cc_step.emit(n, a), on_reply=b.reply_ready.emit,
+                                     on_error=b.error_raised.emit, mcp_command=cmd)
+        return self.brain
+
+    def _cc_submit(self, text: str) -> None:
+        self._last_request = text
+        self.overlay.add_step(tr("cc.thinking"))
+        self.overlay.set_state("thinking", "")
+        try:
+            self._claude().submit(text)
+        except Exception as e:
+            self.overlay.set_state("error", str(e))
+
+    def _on_cc_step(self, name: str, args: dict) -> None:
+        from .claude_brain import describe_tool
+
+        self.overlay.add_step(describe_tool(name, args, tr, strings.quoted))
+        self.overlay.set_state("acting", "")
+        if self.overlay.isVisible():
+            self.overlay.raise_()
+
+    def _stop_all(self) -> None:
+        if self.brain is not None and self.brain.busy:
+            self.brain.stop()
+            self.overlay.set_state("listening" if self.voice else "idle", "")
+        self.session.stop()
+
+    def _needs_key(self) -> bool:
+        if self._has_agent_key() or self._use_claude_code():
+            return False
+        self.overlay.show_no_key()  # explain, instead of an error from the provider's library
+        return True
+
     def _on_typed(self, text: str) -> None:
+        if self._needs_key():
+            return
         self.glow.clear_marks()  # a new request: the old on-screen notes go
         files = self.overlay.take_files()
         if files and not text:
             text = tr("files.only")
         self._give_focus_back()
+        if self._use_claude_code():
+            self._cc_submit(text + "".join(f"\n(Attached file: {f})" for f in files))
+            return
         self.session.submit(text, files)
 
     def _warm_up_speech(self, model: str) -> None:
@@ -315,8 +391,15 @@ class Controller(QObject):
             return
         if self.session.busy and not self.settings.listen_while_working:
             return
+        if not self.session.busy and self._needs_key():
+            return
         if not self.session.busy:
             self.overlay.show_listening(text)
+        if self._use_claude_code():
+            if self.brain is not None and self.brain.busy:
+                self.brain.stop()  # a correction while it works: stop, then the new request
+            self._cc_submit(text)
+            return
         self.session.submit(text, self.overlay.take_files())
 
     def _on_user_input(self, kind: str) -> None:
@@ -409,6 +492,8 @@ class Controller(QObject):
         self.tray.showMessage(tr("confirm.tray_title"), summary, QSystemTrayIcon.Information, 4000)
 
     def _new_conversation(self) -> None:
+        if self.brain is not None:
+            self.brain.new_conversation()
         self.session.new_conversation()
         self.overlay.show_reply("")
         self.overlay.set_state("listening" if self.voice else "idle")
@@ -453,6 +538,8 @@ class Controller(QObject):
             self.executor.background_pointer = s.background_pointer
         elif key == "mouse_speed":
             self._apply_mouse_speed(s.mouse_speed)
+        elif key == "typing_style":
+            self.executor.typing_style = s.typing_style
         elif key == "browser_text_first":
             self.session.browser_text_first = s.browser_text_first
         elif key == "speed":

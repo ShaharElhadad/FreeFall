@@ -188,6 +188,45 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
     user32.VkKeyScanW.restype = ctypes.c_short
     user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
     user32.MapVirtualKeyW.restype = wintypes.UINT
+    user32.VkKeyScanExW.argtypes = (wintypes.WCHAR, ctypes.c_void_p)
+    user32.VkKeyScanExW.restype = ctypes.c_short
+    user32.MapVirtualKeyExW.argtypes = (wintypes.UINT, wintypes.UINT, ctypes.c_void_p)
+    user32.MapVirtualKeyExW.restype = wintypes.UINT
+    user32.GetKeyboardLayout.argtypes = (wintypes.DWORD,)
+    user32.GetKeyboardLayout.restype = ctypes.c_void_p
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.c_void_p)
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetKeyState.argtypes = (ctypes.c_int,)
+    user32.GetKeyState.restype = ctypes.c_short
+
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                    ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+    user32.GetGUIThreadInfo.argtypes = (wintypes.DWORD, ctypes.POINTER(GUITHREADINFO))
+    user32.SendMessageTimeoutW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                           wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+
+    def _focus_window() -> int:
+        """The window that receives the keys (the focused control of the foreground app)."""
+        gti = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+        if user32.GetGUIThreadInfo(0, ctypes.byref(gti)):
+            return gti.hwndFocus or gti.hwndActive or 0
+        return user32.GetForegroundWindow() or 0
+
+    def _wait_until_read(hwnd: int, timeout_ms: int = 300) -> None:
+        """Return once the app has taken the keys sent so far. A message sent to its window is
+        answered only when its thread is back in its message loop; doing it twice means the key
+        queued before it has been read (and turned into text) too."""
+        if not hwnd:
+            return
+        res = ctypes.c_size_t()
+        for _ in range(2):
+            if not user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002, timeout_ms, ctypes.byref(res)):  # WM_NULL
+                return  # SMTO_ABORTIFHUNG: a hung app is not waited for
 
     INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
     MOUSEEVENTF_MOVE = 0x0001
@@ -322,28 +361,82 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                     mods.append("shift")
             super().press_combo(mods, key, repeat)
 
-        def type_text(self, text: str, chunk_delay: float = 0.0) -> None:
+        def type_text(self, text: str, chunk_delay: float = 0.0, settle=None) -> None:
+            """Type like a real keyboard: each character the active keyboard layout has is
+            sent as its own key (with Shift when needed); only characters it lacks (emoji,
+            Hebrew on an English layout, ...) go as Unicode "packets". Some apps (Windows 11
+            Notepad) mishandle a run of packets: "FreeFall was here" became "FreeFall eeeeeeee"."""
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-            batch: list[INPUT] = []
-            # One character per SendInput, with a short pause. Typed characters arrive as
-            # VK_PACKET keys that the app turns into text when it reads them; an app busy for a
-            # moment (Windows 11 Notepad after a space) reads several queued ones as the last
-            # character ("FreeFall was here" became "FreeFall eeeeeeee"). Pacing prevents that.
-            pace = max(chunk_delay, 0.004)
+            layout = user32.GetKeyboardLayout(user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None))
+            lang = (layout or 0) & 0x3FF
+            ime = lang in (0x04, 0x11, 0x12)  # Chinese, Japanese, Korean: keys would go through the IME
+            caps = bool(user32.GetKeyState(0x14) & 1)
+            target = _focus_window()
+            pace = chunk_delay
             for ch in text:
+                down: list[INPUT] = []
+                up: list[INPUT] = []
                 if ch == "\n" or ch == "\t":
                     vk = 0x0D if ch == "\n" else 0x09
-                    batch.append(_kbd(vk, 0, 0))
-                    batch.append(_kbd(vk, 0, KEYEVENTF_KEYUP))
+                    down.append(_kbd(vk, 0, 0))
+                    up.append(_kbd(vk, 0, KEYEVENTF_KEYUP))
                 else:
-                    units = ch.encode("utf-16-le")
-                    for i in range(0, len(units), 2):
-                        code = int.from_bytes(units[i : i + 2], "little")
-                        batch.append(_kbd(0, code, KEYEVENTF_UNICODE))
-                        batch.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-                _send(batch)
-                batch.clear()
-                time.sleep(pace)
+                    # When each character is checked, send it as itself (a Unicode packet): it does
+                    # not depend on the keyboard layout ("." came out as "ץ" on a Hebrew layout).
+                    keys = None if (settle is not None or ime or (caps and ch.isalpha())) else self._layout_key(ch, layout)
+                    if keys is not None:
+                        vk, scan, shift = keys
+                        if shift:
+                            down.append(_kbd(0xA0, 0x2A, 0))  # left shift
+                        down.append(_kbd(vk, scan, 0))
+                        up.append(_kbd(vk, scan, KEYEVENTF_KEYUP))
+                        if shift:
+                            up.append(_kbd(0xA0, 0x2A, KEYEVENTF_KEYUP))
+                    else:
+                        units = ch.encode("utf-16-le")
+                        codes = [int.from_bytes(units[i : i + 2], "little") for i in range(0, len(units), 2)]
+                        if len(codes) == 1:
+                            down.append(_kbd(0, codes[0], KEYEVENTF_UNICODE))
+                            up.append(_kbd(0, codes[0], KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                        else:
+                            # An emoji and other characters outside the basic plane are two UTF-16
+                            # halves: each half goes down and up in order, as one unit (held apart,
+                            # Notepad dropped the first half).
+                            for code in codes:
+                                down.append(_kbd(0, code, KEYEVENTF_UNICODE))
+                                down.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                if settle is not None:
+                    # Hold the keys until the character is really in the text: apps that take
+                    # keys asynchronously (Windows 11 Notepad) read Shift and Unicode packets
+                    # late, so "The quick brown fox" came out as "The ggggg ggggg ggg". A character
+                    # that never arrives (Notepad dropped the first letter after a space while it
+                    # checked spelling) is sent again, up to twice.
+                    for _attempt in range(3):
+                        _send(down)
+                        arrived = settle()
+                        _send(up)
+                        if arrived is not False:
+                            break
+                else:
+                    _send(down + up)
+                    _wait_until_read(target)
+                if pace:
+                    time.sleep(pace)
+
+        @staticmethod
+        def _layout_key(ch: str, layout) -> tuple[int, int, bool] | None:
+            """(virtual key, scan code, shift) for a character on this keyboard layout, or None
+            if the layout lacks it or it needs Ctrl/Alt (AltGr), which could trigger shortcuts."""
+            if len(ch.encode("utf-16-le")) != 2:
+                return None
+            res = user32.VkKeyScanExW(ch, layout)
+            if res == -1:
+                return None
+            vk, mods = res & 0xFF, (res >> 8) & 0xFF
+            if mods & 0b110 or vk in (0, 0xFF):
+                return None
+            scan = user32.MapVirtualKeyExW(vk, 0, layout)  # MAPVK_VK_TO_VSC
+            return vk, scan, bool(mods & 1)
 
         def cursor_pos(self) -> tuple[int, int]:
             pt = wintypes.POINT()

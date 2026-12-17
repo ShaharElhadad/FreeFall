@@ -360,6 +360,10 @@ class AnthropicBackend(Backend):
                 return self._step_once(speed, cancel, cb)
             except anthropic.AuthenticationError:
                 return StepResult([], "", error="Claude API key missing or invalid. Open Settings to add one.")
+            except TypeError as e:  # the SDK found no key at all ("Could not resolve authentication method")
+                if "authentication" not in str(e):
+                    raise
+                return StepResult([], "", error="Claude API key missing. Open Settings to add one.")
             except (anthropic.BadRequestError, anthropic.PermissionDeniedError) as e:
                 fixes += 1
                 if fixes <= 6 and (self._shrink_for(e) or self._disable_feature_for(e)):

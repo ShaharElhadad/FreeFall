@@ -1,0 +1,198 @@
+"""Claude Code as the brain of FreeFall's own command bar: no API key of FreeFall's.
+
+When the user speaks or types to FreeFall, the request goes to Claude Code on this
+computer (the user's own subscription), which uses FreeFall's MCP tools to act. Claude
+Code is kept running between requests (streaming JSON in and out), so each request
+starts at once and the conversation continues.
+
+The MCP server it starts shows the glowing border, the agent's pointer and the label at
+the top of the screen, exactly as when the user works in Claude Code itself.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from typing import Callable, Optional
+
+PROMPT = """You are the brain of FreeFall's command bar: the user speaks or types to you on their own \
+computer, and you do it with the freefall tools (they see the screen and act on it).
+- Act; don't explain what you will do. Read the screen as text (read) before acting; act on controls by \
+their names (click target=, type_text into=); take a screenshot only when text is not enough.
+- Before sending, buying, deleting, posting or changing settings for the user, ask them first.
+- When done, answer in one or two short sentences, in the language the user wrote in (Hebrew if they \
+wrote Hebrew). No markdown."""
+
+
+def claude_path() -> Optional[str]:
+    """The Claude Code program, or None if it is not installed."""
+    found = shutil.which("claude")
+    if found:
+        return found
+    home = os.path.expanduser("~")
+    for p in (os.path.join(home, ".local", "bin", "claude"), os.path.join(home, ".claude", "local", "claude"),
+              os.path.join(home, ".local", "bin", "claude.exe")):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def available() -> bool:
+    return claude_path() is not None
+
+
+def describe_tool(name: str, args: dict, tr: Callable[..., str], quoted: Callable[[str], str]) -> str:
+    """A step label for the bar from one of FreeFall's tool calls."""
+    tool = name.rsplit("__", 1)[-1]
+    target = str(args.get("target") or args.get("into") or "")
+    text = str(args.get("text") or "")
+    short = text if len(text) <= 32 else text[:31] + "…"
+    if tool == "click" and target:
+        return tr("desc.el.clicking").format(quoted=quoted(target))
+    if tool == "type_text":
+        return tr("desc.type").format(quoted=quoted(short), n=len(text), combo="")
+    if tool == "focus_window":
+        return tr("cc.switching", quoted=quoted(str(args.get("title", ""))))
+    if tool in ("read", "read_page", "ui_elements", "list_windows"):
+        return tr("cc.reading")
+    if tool in ("screenshot", "zoom"):
+        return tr("cc.looking")
+    if tool == "open":
+        return tr("cc.opening", quoted=quoted(str(args.get("target", ""))))
+    if tool == "press":
+        return tr("desc.key").format(combo=str(args.get("keys", "")), quoted="", n=0)
+    return tr("cc.working")
+
+
+class ClaudeBrain:
+    """One Claude Code process, kept running; requests go in, events come out (any thread)."""
+
+    def __init__(self, on_step: Callable[[str, dict], None], on_reply: Callable[[str], None],
+                 on_error: Callable[[str], None], mcp_command: Optional[list[str]] = None,
+                 model: str = ""):
+        self.on_step, self.on_reply, self.on_error = on_step, on_reply, on_error
+        self.mcp_command = mcp_command
+        self.model = model  # "" = the model the user chose in Claude Code
+        self.proc: Optional[subprocess.Popen] = None
+        self.session_id: Optional[str] = None
+        self.busy = False
+        self._lock = threading.Lock()
+        self._stopping = False
+
+    # -- process --------------------------------------------------------------
+
+    def _command(self) -> list[str]:
+        from .mcp_setup import server_command
+
+        claude = claude_path()
+        if claude is None:
+            raise RuntimeError("Claude Code is not installed")
+        cmd = self.mcp_command or server_command()
+        # the command bar shows the steps itself; the server keeps the border and the pointer
+        mcp = json.dumps({"mcpServers": {"freefall": {"command": cmd[0], "args": cmd[1:],
+                                                      "env": {"FREEFALL_TOP_LABEL": "0"}}}})
+        args = [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                "--mcp-config", mcp, "--strict-mcp-config", "--allowedTools", "mcp__freefall",
+                "--append-system-prompt", PROMPT]
+        if self.model:
+            args += ["--model", self.model]
+        if self.session_id:
+            args += ["--resume", self.session_id]  # after a stop: the same conversation
+        if claude.lower().endswith((".cmd", ".bat")):
+            args = ["cmd", "/c", *args]
+        return args
+
+    def _start(self) -> None:
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        # FreeFall's tools load at the start (not searched for on the first request): one step fewer
+        env = dict(os.environ, ENABLE_TOOL_SEARCH="false")
+        self.proc = subprocess.Popen(self._command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,
+                                     creationflags=flags, cwd=os.path.expanduser("~"), env=env)
+        proc = self.proc
+        threading.Thread(target=self._read, args=(proc,), name="freefall-claude-out", daemon=True).start()
+        threading.Thread(target=self._drain, args=(proc,), name="freefall-claude-err", daemon=True).start()
+
+    def warm_up(self) -> None:
+        """Start Claude Code ahead of the first request (it takes a few seconds)."""
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None:
+                try:
+                    self._start()
+                except Exception as e:
+                    self.on_error(str(e))
+
+    # -- requests -------------------------------------------------------------
+
+    def submit(self, text: str) -> None:
+        with self._lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            self.busy = True
+            self._stopping = False
+            msg = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+            try:
+                self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+                self.proc.stdin.flush()
+            except OSError as e:
+                self.busy = False
+                self.on_error(f"Claude Code stopped: {e}")
+
+    def stop(self) -> None:
+        """Stop the current request now. The conversation continues with the next one."""
+        with self._lock:
+            proc, self.proc = self.proc, None
+            self._stopping = True
+            self.busy = False
+        if proc is not None and proc.poll() is None:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                               creationflags=0x08000000)
+            else:
+                proc.terminate()
+
+    def new_conversation(self) -> None:
+        self.stop()
+        self.session_id = None
+
+    def close(self) -> None:
+        self.stop()
+
+    # -- output ---------------------------------------------------------------
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            kind = ev.get("type")
+            if ev.get("session_id"):
+                self.session_id = ev["session_id"]
+            if kind == "assistant":
+                for block in (ev.get("message") or {}).get("content") or []:
+                    if block.get("type") == "tool_use" and "freefall" in block.get("name", ""):
+                        self.on_step(block.get("name", ""), block.get("input") or {})  # FreeFall's tools only
+            elif kind == "result":
+                self.busy = False
+                text = (ev.get("result") or "").strip()
+                if ev.get("is_error") and not text:
+                    text = "Claude Code could not finish this request."
+                (self.on_error if ev.get("is_error") else self.on_reply)(text)
+        if proc is self.proc and not self._stopping and self.busy:
+            self.busy = False
+            self.on_error("Claude Code stopped unexpectedly.")
+
+    @staticmethod
+    def _drain(proc: subprocess.Popen) -> None:
+        assert proc.stderr is not None
+        for _ in proc.stderr:
+            pass
