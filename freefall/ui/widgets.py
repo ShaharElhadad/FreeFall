@@ -890,33 +890,73 @@ class BrandOrb(QWidget):
         p.drawPixmap(QRectF(c.x() - inner / 2, c.y() - inner / 2 + 0.5, inner, inner).toRect(), self._pm)
 
 
-class Presence(QWidget):
-    """FreeFall's mark and a short state label under the pill ("Listening", "Clicking Send")."""
+class MiniStop(QAbstractButton):
+    """The small stop inside the presence label."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 14, 0)
-        lay.setSpacing(4)
-        self.orb = BrandOrb(26)
-        self.label = Label("", 12, QFont.Medium, "primary")
-        lay.addWidget(self.orb)
-        lay.addWidget(self.label)
-        self.radius = 18.0
-        self.setFixedHeight(36)
-        manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
+        self.setFixedSize(20, 20)
+        self.setCursor(Qt.PointingHandCursor)
 
-    def set(self, kind: str, icon: str, text: str) -> None:
-        self.orb.set_state(kind, icon)
-        self.label.setText(text if len(text) <= 60 else text[:59] + "…")
-        self.adjustSize()
+    def paintEvent(self, _):
+        t = current()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#F5F7FA") if t.dark else QColor("#2A2E36"))
+        p.drawEllipse(r)
+        sq = r.width() * 0.36
+        p.setBrush(QColor("#0B0D12") if t.dark else QColor("#FFFFFF"))
+        p.drawRoundedRect(QRectF(r.center().x() - sq / 2, r.center().y() - sq / 2, sq, sq), 1.5, 1.5)
+
+
+class _PresenceChip(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 3, 4, 3)
+        lay.setSpacing(6)
+        self.label = Label("", 12, QFont.Medium, "primary")
+        self.stop = MiniStop()
+        lay.addWidget(self.label)
+        lay.addWidget(self.stop)
+        self.setFixedHeight(28)
+        manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
 
     def paintEvent(self, _):
         t = current()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        c = QColor(t.bg_card)
-        p.setPen(QPen(t.hairline, 1))
-        p.setBrush(c)
+        bg = QColor(28, 34, 46, 225) if t.dark else QColor(255, 255, 255, 215)
+        p.setPen(QPen(QColor(255, 255, 255, 30) if t.dark else QColor(0, 0, 0, 22), 1))
+        p.setBrush(bg)
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+
+
+class Presence(QWidget):
+    """FreeFall floating under the top of the screen: its mark, and below it a small
+    label ("Listening", "Clicking Send") with a stop button, like a voice session."""
+
+    stop_clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        self.orb = BrandOrb(32)
+        v.addWidget(self.orb, 0, Qt.AlignHCenter)
+        self.chip = _PresenceChip()
+        v.addWidget(self.chip, 0, Qt.AlignHCenter)
+        self.label = self.chip.label
+        self.chip.stop.clicked.connect(self.stop_clicked)
+        self.radius = 18.0
+
+    def set(self, kind: str, icon: str, text: str, stop: bool = True) -> None:
+        self.orb.set_state(kind, icon)
+        self.label.setText(text if len(text) <= 60 else text[:59] + "…")
+        self.chip.stop.setVisible(stop)
+        self.chip.adjustSize()
+        self.adjustSize()

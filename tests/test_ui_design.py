@@ -186,3 +186,22 @@ def test_toggle_knob_moves_right_when_on(app):
         return sum(xs) // len(xs)
 
     assert knob_x(True) > knob_x(False)
+
+
+def test_voice_session_shows_only_freefalls_mark(app):
+    """Talking: the text pill steps aside; FreeFall floats as its mark with a small
+    label and a stop button. The shortcut (focus) brings the pill back."""
+    from freefall.ui.overlay import Overlay
+
+    o = Overlay()
+    o.show()
+    o.set_mic(True)
+    assert not o.capsule.isVisibleTo(o) and o.presence.isVisibleTo(o)
+    assert o.presence.chip.stop.isVisibleTo(o) and o.title.text() == strings.tr("title.listening")
+    stops = []
+    o.mic_toggled.connect(stops.append)
+    o.presence.chip.stop.click()
+    assert stops == [False]  # the small stop ends the voice session
+    o.focus_input()
+    assert o.capsule.isVisibleTo(o)
+    o.close()

@@ -134,8 +134,10 @@ class Overlay(QWidget):
 
         # ---------------- presence: who is doing what ----------------
         self.presence = Presence()
+        self.presence.stop_clicked.connect(self._presence_stop)
         self.orb = self.presence.orb
         self.title = self.presence.label
+        self._typing = True  # the text pill is shown (False: a voice session, only FreeFall's mark)
         root.addWidget(self.presence, 0, Qt.AlignHCenter)
         self.presence.hide()
         self._fit_pill()
@@ -399,22 +401,42 @@ class Overlay(QWidget):
     def set_mic(self, on: bool) -> None:
         self._mic_on = on
         self.fab.set_on(on)
-        if self.state == "idle":
+        # Talking: FreeFall floats as its mark with a small label; the text pill steps aside.
+        self._set_typing(not on or bool(self.input.text()))
+        if self.state in ("idle", "listening"):
             self.set_state("listening" if on else "idle")
 
+    def _set_typing(self, typing: bool) -> None:
+        self._typing = typing
+        self.capsule.setVisible(typing)
+        working = self.state in ("thinking", "acting", "paused", "confirming")
+        self.stop.setVisible(typing and working)
+        self._presence(self.state, self._steps[-1] if (self.state == "acting" and self._steps) else "")
+        self.adjustSize()
+
+    def _presence_stop(self):
+        if self.state in ("thinking", "acting", "paused", "confirming"):
+            self.stop_clicked.emit()
+        else:
+            self.mic_toggled.emit(False)  # end the voice session; the pill comes back
+
     def _presence(self, state: str, text: str = "") -> None:
-        if state in ("idle", "done"):
+        voice = not self._typing
+        if state in ("idle", "done") and not voice:
             self.presence.hide()
             return
-        label = text or tr("title." + state)
-        self.presence.set(STATE_BLOOM.get(state, "idle"), ORB_ICON.get(state, "mic"), label)
+        if state in ("idle", "done"):
+            state = "listening" if self._mic_on else "idle"
+        label = text or tr("title." + state) if state != "idle" else tr("title.listening")
+        self.presence.set(STATE_BLOOM.get(state, "idle"), ORB_ICON.get(state, "mic"), label,
+                          stop=voice or state in ("thinking", "acting", "paused", "confirming"))
         self.presence.show()
 
     def set_state(self, state: str, detail: str = "") -> None:
         self.state = state
         working = state in ("thinking", "acting", "paused", "confirming")
         self.stop.setEnabled(working)
-        self.stop.setVisible(working)
+        self.stop.setVisible(working and self._typing)
         current_step = self._steps[-1] if (state == "acting" and self._steps) else ""
         self._presence(state, current_step)
         if state in ("idle", "listening") and not detail:
@@ -527,6 +549,8 @@ class Overlay(QWidget):
         self._show_card([head, slider, foot])
 
     def focus_input(self) -> None:
+        if not self._typing:
+            self._set_typing(True)  # the shortcut brings the text pill back
         self.raise_()
         self.activateWindow()
         self.input.setFocus(Qt.OtherFocusReason)
