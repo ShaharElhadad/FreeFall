@@ -373,12 +373,15 @@ class Executor:
             text = a.text or ""
             if self._desktop_app_typing(text):
                 with self._keyboard_focus():
-                    reader = self.inspector.focused_text() if (self.typing_style == "type" and self.ui_available) else None
+                    # Only a text field or document can be checked (or pasted into). Anything else
+                    # (a list that picks an item as you type its name) gets plain typing, as before.
+                    reader = self.inspector.focused_text() if self.ui_available else None
+                    if reader is not None and self.typing_style == "paste":
+                        r = self._paste(text)
+                        return ActionResult(r.ok, "Typed." if r.ok else r.text)
                     if reader is not None:
                         d.type_text(text, 0.0, settle=self._settle_on(reader))
                         return ActionResult(True)
-                    r = self._paste(text)  # no way to watch the text arrive: one paste keeps it exact
-                return ActionResult(r.ok, "Typed." if r.ok else r.text)
             with self._keyboard_focus():
                 d.type_text(text, self.speed.type_chunk_delay)
             return ActionResult(True)
@@ -631,7 +634,7 @@ class Executor:
     # -- clipboard -------------------------------------------------------------
 
     @staticmethod
-    def _settle_on(reader, timeout: float = 0.6):
+    def _settle_on(reader, timeout: float = 0.4):
         """After each key: wait until the text's length changes (the character arrived)."""
         state = {"n": reader()}
 
