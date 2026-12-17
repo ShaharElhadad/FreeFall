@@ -364,14 +364,9 @@ class Controller(QObject):
             self.speaker.stop()
 
     def _on_reply(self, text: str) -> None:
-        stats = [s for s in self.session.stats if not s.get("final")]
-        steps = sum(s.get("actions") or 0 for s in stats) or None
-        seconds = None
-        if self.session.task_started:
-            end = self.session.task_ended or time.perf_counter()
-            seconds = max(end - self.session.task_started, 0.0)
-        self.overlay.set_state("done")
-        self.overlay.show_reply(text, steps, seconds)
+        # A conversation, not a finished job: show the answer and stay ready for the next thing.
+        self.overlay.set_state("listening" if self.voice else "idle")
+        self.overlay.show_reply(text)
         if self.settings.speak_replies:
             self.speaker.say(text)
 

@@ -535,24 +535,19 @@ class Overlay(QWidget):
     def append_reply(self, delta: str) -> None:
         self._reply += delta
 
-    def show_reply(self, text: str, steps: Optional[int] = None, seconds: Optional[float] = None) -> None:
+    def show_reply(self, text: str) -> None:
+        """The agent's answer, as the next line of a conversation: no summary, no buttons.
+        The bar stays ready for whatever the user says or types next."""
         self._reply = text
         self._listening_text = ""
         if not text:
             self._hide_card()
             return
-        self.input.setPlaceholderText(text.splitlines()[0][:80])
-        items = [self._fit(Headline(tr("done.lead"), text, 22), CARD_W - 40)]
-        if steps or seconds:
-            stats = QHBoxLayout()
-            stats.setSpacing(36)
-            if seconds is not None:
-                stats.addWidget(self._kpi(f"{seconds:.1f}", tr("done.sec")))
-            if steps:
-                stats.addWidget(self._kpi(str(steps), tr("done.steps")))
-            stats.addStretch(1)
-            items.append(stats)
-        items.append(self._actions((tr("done.new"), self._new_request), (tr("done.close"), self._dismiss)))
+        items = []
+        if self._request:
+            asked = self._request if len(self._request) <= 90 else self._request[:89] + "…"
+            items.append(self._fit(Label(quoted(asked), 13, role="secondary", wrap=True), CARD_W - 40))
+        items.append(self._fit(Label(text, 17, wrap=True), CARD_W - 40))
         self._show_card(items)
 
     def show_confirm(self, summary: str) -> None:
@@ -574,11 +569,6 @@ class Overlay(QWidget):
         self.raise_()
         self.activateWindow()
         self.input.setFocus(Qt.OtherFocusReason)
-
-    def _new_request(self):
-        self._hide_card()
-        self.new_clicked.emit()
-        self.focus_input()
 
     def _dismiss(self):
         self._hide_card()

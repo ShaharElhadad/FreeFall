@@ -60,7 +60,7 @@ def test_bar_states_render(app, mode):
     assert o.card.isVisible() and o.title.text().endswith("3")
     o.show_confirm("לשלוח את המייל לדנה כהן?")
     assert o.card.isVisible()
-    o.show_reply("המייל נשלח.", steps=5, seconds=14.2)
+    o.show_reply("המייל נשלח.")
     assert o.card.isVisible()
     o.show_listening("פתח את הדואר")
     o.set_level(0.8)
