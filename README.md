@@ -91,7 +91,7 @@ conversation again at each one; acting by name saves steps. Measure your own app
 
 ## Talk to it directly (Windows app)
 
-The FreeFall app is a voice and typing assistant for the whole computer: `Ctrl+Alt+Space` brings up the
+The FreeFall app is a voice and typing assistant for the whole computer: `Ctrl+Space` brings up the
 command bar, you say or type what you want, and you watch it happen. Speech is recognised offline
 (faster-whisper), in 13 interface languages. It uses its own agent (Claude or OpenAI, with your API key)
 or none at all when you only use it through your agents. Light and dark themes, a slide-to-approve card
@@ -160,7 +160,7 @@ Esc עוצר את הסוכן מיד בכל מערכת. ב-Windows גם מסגר�
 
 ### האפליקציה (Windows)
 
-`Ctrl+Alt+Space` פותח את סרגל הפקודות: אומרים או מקלידים מה רוצים ורואים את זה קורה. זיהוי הדיבור עובד
+`Ctrl+Space` פותח את סרגל הפקודות: אומרים או מקלידים מה רוצים ורואים את זה קורה. זיהוי הדיבור עובד
 מקומית בלי מפתח, והממשק זמין ב-13 שפות, כולל עברית.
 
 ### רישיון

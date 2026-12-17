@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -80,6 +80,7 @@ class SettingsWindow(QWidget):
 
     changed = Signal(object, str)
     voices_loaded = Signal(list)
+    agents_loaded = Signal(object)  # the agents installed here, from a worker thread
     check_updates_clicked = Signal()
 
     def __init__(self, settings: Settings, monitors: list[str], parent=None):
@@ -140,6 +141,38 @@ class SettingsWindow(QWidget):
         self.ui_lang = Select(language_items(), s.ui_language, 220)
         self.ui_lang.currentIndexChanged.connect(lambda _i: self._set("ui_language", self.ui_lang.value()))
         section("general", tr("st.look"), [row(tr("st.theme"), self.theme), row(tr("st.ui_lang"), self.ui_lang)])
+
+        # agents connected to FreeFall (installed ones and ones the user built)
+        self.agents_box = Surface("group", 20)
+        self.agents_rows = QVBoxLayout(self.agents_box)
+        self.agents_rows.setContentsMargins(6, 6, 6, 6)
+        self.agents_rows.setSpacing(4)
+        abox = QWidget()
+        al = QVBoxLayout(abox)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(8)
+        al.addWidget(Label(tr("st.agents"), 13, QFont.DemiBold, "secondary"))
+        al.addWidget(Label(tr("st.agents_desc"), 12, role="secondary", wrap=True))
+        al.addWidget(self.agents_box)
+        abtns = QHBoxLayout()
+        abtns.setSpacing(8)
+        self.agents_connect = PillButton(tr("agents.connect_all"), True, 38)
+        self.agents_connect.clicked.connect(self._connect_agents)
+        self.agents_copy = PillButton(tr("agents.copy_line"), False, 38)
+        self.agents_copy.clicked.connect(self._copy_agent_line)
+        abtns.addWidget(self.agents_connect)
+        abtns.addWidget(self.agents_copy)
+        abtns.addStretch(1)
+        al.addLayout(abtns)
+        cl.addWidget(abox)
+        self.sections["agents"] = abox
+        self._agent_status: list = []
+        self._agents_shown = None
+        self.agents_loaded.connect(self._agents_status_ready)
+        self._agents_timer = QTimer(self)
+        self._agents_timer.timeout.connect(self._show_agents)
+        self._agents_timer.start(3000)  # an agent that connects shows up within seconds
+        self._load_agent_status()
 
         # AI
         self.provider = Select([("anthropic", "Claude (Anthropic)"), ("openai", "OpenAI")], s.provider, 240)
@@ -285,7 +318,8 @@ class SettingsWindow(QWidget):
 
         # navigation
         self.nav: list[NavItem] = []
-        for key, label, icon in (("general", "st.nav.general", "sliders"), ("ai", "st.nav.ai", "spark"),
+        for key, label, icon in (("general", "st.nav.general", "sliders"), ("agents", "st.nav.agents", "bolt"),
+                                 ("ai", "st.nav.ai", "spark"),
                                  ("voice", "st.nav.voice", "mic"), ("control", "st.nav.control", "shield"),
                                  ("privacy", "st.nav.privacy", "lock"), ("about", "st.nav.about", "info")):
             item = NavItem(tr(label), icon)
@@ -321,6 +355,89 @@ class SettingsWindow(QWidget):
         if w is not None:
             self.scroll.ensureWidgetVisible(w, 0, 0)
             self.scroll.verticalScrollBar().setValue(w.y() - 8)
+
+    # -------------------------------------------------------------- agents
+
+    def _load_agent_status(self) -> None:
+        import threading
+
+        from ..mcp_setup import status
+
+        def work():
+            try:
+                self.agents_loaded.emit(status())
+            except Exception:
+                self.agents_loaded.emit([])
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _agents_status_ready(self, results) -> None:
+        self._agent_status = list(results)
+        self._agents_shown = None
+        self._show_agents()
+
+    def _show_agents(self) -> None:
+        from ..connections import ago, overview
+
+        try:
+            rows = overview(self._agent_status)
+        except Exception:
+            rows = []
+        snap = [(r["name"], r["connected"], r.get("last_used"), r.get("calls")) for r in rows]
+        if snap == self._agents_shown:
+            return
+        self._agents_shown = snap
+        try:
+            while self.agents_rows.count():
+                it = self.agents_rows.takeAt(0)
+                if it.widget():
+                    it.widget().deleteLater()
+        except RuntimeError:
+            return
+        if not rows:
+            self.agents_rows.addWidget(row(tr("agents.none")))
+        for r in rows:
+            if r.get("last_used"):
+                unit, n = ago(r["last_used"])
+                desc = tr("agents.last_used", when=tr("agents.when_" + unit, n=n))
+                if (r.get("calls") or 0) > 1:
+                    desc += " · " + tr("agents.calls", n=r["calls"])
+            elif r["connected"]:
+                desc = tr("agents.never_used")
+            else:
+                desc = tr("agents.installed")
+            if r.get("custom"):
+                desc = tr("agents.custom") + " · " + desc
+            chip = Chip(tr("agents.connected") if r["connected"] else tr("agents.not_connected"),
+                        "success" if r["connected"] else "control")
+            self.agents_rows.addWidget(row(r["name"], chip, desc))
+        self.agents_connect.setVisible(any(not r["connected"] and r.get("installed") for r in rows))
+
+    def _connect_agents(self) -> None:
+        import threading
+
+        from ..mcp_setup import setup, status
+
+        self.agents_connect.setEnabled(False)
+
+        def work():
+            try:
+                setup()
+                self.agents_loaded.emit(status())
+            except Exception:
+                self.agents_loaded.emit(self._agent_status)
+
+        threading.Thread(target=work, daemon=True).start()
+        QTimer.singleShot(4000, lambda: self.agents_connect.setEnabled(True))
+
+    def _copy_agent_line(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from ..mcp_setup import commands
+
+        QApplication.clipboard().setText(commands()["agent"])
+        self.agents_copy.setText(tr("ob.agents.copied"))
+        QTimer.singleShot(1800, lambda: self.agents_copy.setText(tr("agents.copy_line")))
 
     def _set(self, key: str, value) -> None:
         setattr(self.s, key, value)

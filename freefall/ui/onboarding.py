@@ -139,6 +139,7 @@ class Onboarding(QWidget):
 
     finished = Signal(object)
     language_changed = Signal(str)  # the app restarts in the new language
+    _agent_status_ready = Signal(object)  # the agents installed here, from a worker thread
 
     def __init__(self, settings: Settings, mic_level_source: Optional[Callable[[Callable[[float], None]], None]] = None):
         super().__init__(None)
@@ -249,6 +250,18 @@ class Onboarding(QWidget):
         self.copy_btn.setFont(font(14, QFont.DemiBold))
         self.copy_btn.clicked.connect(lambda: self._copy(self.copy_btn, self.connect_line.text()))
         bl.addWidget(self.copy_btn)
+        # connected yet? (from the agents' settings and from FreeFall's list of agents that connected)
+        state = QHBoxLayout()
+        state.setSpacing(8)
+        self.connect_state = Chip(tr("agents.waiting"), "control")
+        self.connect_names = Label("", 12, role="secondary")
+        state.addWidget(self.connect_state)
+        state.addWidget(self.connect_names, 1)
+        bl.addLayout(state)
+        self._agent_status: list = []
+        self._agent_status_ready.connect(self._got_agent_status)
+        self._state_timer = QTimer(self)
+        self._state_timer.timeout.connect(self._refresh_connect_state)
         v.addWidget(box)
         self._connect_target_changed("claude")
 
@@ -383,9 +396,57 @@ class Onboarding(QWidget):
 
     # ------------------------------------------------------------ actions
 
+    def _watch_connections(self, on: bool) -> None:
+        if on:
+            import threading
+
+            from .. import mcp_setup
+
+            def work():
+                try:
+                    self._agent_status_ready.emit(mcp_setup.status())
+                except Exception:
+                    self._agent_status_ready.emit([])
+
+            threading.Thread(target=work, daemon=True).start()
+            self._state_timer.start(2000)
+            self._refresh_connect_state()
+        else:
+            self._state_timer.stop()
+
+    def _got_agent_status(self, results) -> None:
+        self._agent_status = list(results)
+        self._refresh_connect_state()
+
+    def _refresh_connect_state(self) -> None:
+        from ..connections import is_known, load
+
+        try:
+            seen = load()
+        except Exception:
+            seen = []
+        key = self.connect_target.value
+        names: list[str] = []
+        if key == "agent":
+            names = [e["name"] for e in seen if not is_known(e.get("name", ""))]
+            connected = bool(names)
+        else:
+            agent = {"claude": "Claude Code", "codex": "Codex"}[key]
+            connected = any(r.client == agent and r.status in ("already", "added") for r in self._agent_status) \
+                or any(e.get("name") == agent for e in seen)
+        try:
+            self.connect_state.setText(tr("agents.connected") if connected else tr("agents.waiting"))
+            self.connect_state.role = "success" if connected else "control"
+            self.connect_state.restyle()
+            self.connect_names.setText(", ".join(names[:3]))
+        except RuntimeError:
+            pass
+
     def _connect_target_changed(self, key: str):
         self.connect_line.setText(self.connect_lines[key])
         self.connect_hint.setText(tr("ob.agents.hint_" + key))
+        if hasattr(self, "_state_timer"):
+            self._refresh_connect_state()
         # a wrapped label only knows its height once it has its width
         w = self.connect_line.width() or 400
         self.connect_line.setMinimumHeight(self.connect_line.heightForWidth(w))
@@ -439,6 +500,7 @@ class Onboarding(QWidget):
         self.progress.set_step(i + 1)
         self.step_label.setText(tr("ob.step", n=i + 1, t=STEPS))
         self.back_btn.setVisible(i > 0)
+        self._watch_connections(i == 1)
         self.next_btn.setText(tr("ob.start") if i == 0 else tr("ob.finish") if i == STEPS - 1 else tr("ob.next"))
         self.adjustSize()
         self.update()  # repaint the whole translucent window, not just the changed widgets

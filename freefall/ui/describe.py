@@ -15,6 +15,8 @@ def describe(a: Action) -> str:
     text = a.text or ""
     short = text if len(text) <= 32 else text[:31] + "…"
     if a.kind == "element":
+        if short and a.element_action in ("click", "invoke", "double_click", "right_click"):
+            return tr("desc.el.clicking").format(quoted=quoted(short))  # "Clicking “Send”"
         tpl = _get(f"desc.el.{a.element_action}") or tr("desc.el.other")
         return tpl.format(quoted=quoted(short))
     tpl = _get(f"desc.{a.kind}")

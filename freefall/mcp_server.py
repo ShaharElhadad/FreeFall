@@ -18,6 +18,7 @@ stopped it.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import asyncio
 import os
 import sys
@@ -93,6 +94,9 @@ class Desktop:
         self.ex.ui_enabled = s.ui_automation
         self.ex.return_cursor = s.return_cursor
         self.ex.background_pointer = s.background_pointer
+        from .config import mouse_travel_s
+
+        self.ex.travel_s = mouse_travel_s(s.mouse_speed)  # the pointer glides, as with FreeFall's own agent
         self.ex.should_abort = lambda: self._stopped
         self.ex.on_annotate = lambda marks, clear: self.signals("annotate", (marks, clear))
         self.log = ActionLog(s.keep_action_log)
@@ -143,9 +147,16 @@ class Desktop:
 
     # -- helpers used by the tools ---------------------------------------------
 
-    def act(self, action: Action, observe: Observe = "auto") -> list:
+    def act(self, action: Action, observe: Observe = "auto", name: str = "") -> list:
         self.log.write("action", description=action.describe())
         try:
+            # what the agent is doing, shown at the top of the screen ("Clicking “Send”")
+            if not name and action.kind == "element" and action.element_action != "set_value":
+                try:
+                    name = self.ex.inspector.elements[action.element_id].name
+                except Exception:
+                    name = ""
+            self.signals("step", (replace(action, text=name) if name else action,))
             r: ActionResult = self.ex.run(action)
         except ActionBlocked as e:
             raise ToolFailure(str(e)) from None
@@ -216,7 +227,7 @@ class Desktop:
         action = {1: "click", 2: "double_click"}.get(clicks, "click")
         if button == "right":
             action = "right_click"
-        out = self.act(Action("element", element_id=el.id, element_action=action), observe)
+        out = self.act(Action("element", element_id=el.id, element_action=action), observe, name=el.name)
         out[0] = f'Clicked {el.role} "{el.name}".'
         return out
 
@@ -224,12 +235,58 @@ class Desktop:
         el = self.find(target)
         if el.password:
             raise ToolFailure("That is a password field: ask the user to type it themselves.")
-        self.act(Action("element", element_id=el.id, element_action="click"), "none")
+        if not self._in_browser() and el.role in ("edit", "combobox", "spinner"):
+            # Outside the browser, fill the field directly: no keyboard, so it works in the
+            # background without taking the user's focus, and it is faster than typing.
+            filled = self._fill_directly(el, text, target, observe)
+            if filled is not None:
+                return filled
+        self.act(Action("element", element_id=el.id, element_action="click"), "none", name=el.name)
         self.act(Action("key", combo="ctrl+a"), "none")
         kind = "paste" if len(text) > 120 or "\n" in text else "type"
         out = self.act(Action(kind, text=text), observe)
         out[0] = f'Typed into {el.role} "{el.name}".'
+        # Check what the field now holds; if the app garbled the typing, fill it directly.
+        fixed = self._verify_field(target, el, text)
+        if fixed:
+            out[0] += " " + fixed
         return out
+
+    def _fill_directly(self, el, text: str, target: str, observe: Observe):
+        """set_value through accessibility, checked; None if the field did not take it."""
+        try:
+            out = self.act(Action("element", element_id=el.id, element_action="set_value", text=text), observe,
+                           name=el.name)
+        except ToolFailure:
+            return None
+        try:
+            now = self.find(target)
+        except ToolFailure:
+            return None
+        if now.value is None or text.strip() not in now.value:
+            return None  # this app did not take it: type it instead
+        out[0] = f'Typed into {el.role} "{el.name}".'
+        return out
+
+    def _verify_field(self, target: str, el, text: str) -> str:
+        def value():
+            try:
+                now = self.find(target)
+            except ToolFailure:
+                return None, None
+            return now, now.value
+
+        now, v = value()
+        if now is None or v is None or text.strip() in v:
+            return ""
+        try:
+            self.act(Action("element", element_id=now.id, element_action="set_value", text=text), "none")
+        except ToolFailure:
+            return f"(Warning: the field shows {v[:60]!r}; check it.)"
+        _, v2 = value()
+        if v2 is not None and text.strip() in v2:
+            return "(The app garbled the typing; the field was filled directly instead.)"
+        return f"(Warning: the field shows {(v2 or v)[:60]!r}; check it.)"
 
     def screenshot(self, ui: bool = False) -> list:
         frame = self.ex.screenshot()
@@ -266,8 +323,12 @@ def build_server(desktop: Desktop):
 
     from .agent.base import custom_tool_to_action
 
+    from .connections import Recorder
+
     server = MCPServer("FreeFall", instructions=INSTRUCTIONS, version=__version__,
-                       website_url="https://github.com/ShaharElhadad/FreeFall")
+                       website_url="https://github.com/ShaharElhadad/FreeFall",
+                       # remembers which agents connect (the app's list), and names the agent on screen
+                       middleware=[Recorder(on_client=lambda name: setattr(desktop, "agent_name", name))])
     d = desktop
 
     async def call(label: str, fn: Callable[[], list]):
@@ -733,6 +794,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     desktop.ex.block_user_mouse = hooks.block_mouse
     if ui:
         desktop.own_hwnds.extend(ui.hwnds)
+        ui.desktop = desktop
     server = build_server(desktop)
     kwargs = {"host": "127.0.0.1", "port": args.port} if args.transport == "streamable-http" else {}
 
@@ -751,43 +813,119 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 
 class _Ui:
-    """The glowing border and the agent's pointer, shown while an agent works."""
+    """What the user sees while an agent works: the glowing border, the agent's pointer, and
+    FreeFall's mark at the top of the screen saying which agent is using the computer, with a stop button."""
 
     def __init__(self):
-        from PySide6.QtCore import QObject, QTimer, Signal
+        from PySide6.QtCore import QObject, Qt, QTimer, Signal
         from PySide6.QtGui import QGuiApplication
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
+        from .config import Settings
         from .geometry import Rect
+        from .ui import strings
         from .ui.glow import ScreenGlow
+        from .ui.widgets import Presence
 
         class Bridge(QObject):
             sig = Signal(str, tuple)
 
         self.app = QApplication.instance() or QApplication([])
         self.app.setQuitOnLastWindowClosed(False)
+        try:
+            strings.set_language(Settings.load().ui_language)
+        except Exception:
+            pass
+        self.tr = strings.tr
+        self.desktop = None  # set by main(): who to stop, and the agent's name
         self.glow = ScreenGlow()
         self.glow.glow_states = set(self.glow.glow_states) | {"listening"}
+        try:
+            from .config import mouse_travel_s
+
+            self.glow.travel_s = mouse_travel_s(Settings.load().mouse_speed)  # the pointer glides between points
+        except Exception:
+            pass
+        self.step = ""
         screen = QGuiApplication.primaryScreen()
         g = screen.geometry()
+        self.screen_geo = g
         dpr = screen.devicePixelRatio() or 1.0
         self.glow.cover(screen, Rect(int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr)))
-        self.hwnds = [int(self.glow.winId())]
+        # FreeFall's mark at the top: "Claude Code is using your computer" and a stop button
+        self.top = QWidget(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                           | Qt.WindowDoesNotAcceptFocus)
+        self.top.setAttribute(Qt.WA_TranslucentBackground)
+        self.top.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.top.setLayoutDirection(strings.direction())
+        lay = QVBoxLayout(self.top)
+        lay.setContentsMargins(12, 10, 12, 14)
+        self.presence = Presence()
+        lay.addWidget(self.presence)
+        self.presence.stop_clicked.connect(self._stop)
+        self.hwnds = [int(self.glow.winId()), int(self.top.winId())]
         for h in self.hwnds:
             winutil.register_own_window(h)
         self._hide = QTimer()
         self._hide.setSingleShot(True)
-        self._hide.timeout.connect(lambda: self.glow.set_state("idle"))
+        self._hide.timeout.connect(self._idle)
         self.bridge = Bridge()
         self.bridge.sig.connect(self._on)
 
     def emit(self, kind: str, args: tuple) -> None:
         self.bridge.sig.emit(kind, args)
 
+    def _agent(self) -> str:
+        from .ui.strings import isolate
+
+        name = getattr(self.desktop, "agent_name", "")
+        return isolate(name) if name else self.tr("mcp.an_agent")
+
+    def _show_presence(self, state: str) -> None:
+        from .ui.theme import STATE_BLOOM
+
+        if state == "listening":
+            text = self.tr("mcp.listening", agent=self._agent())
+        elif self.step:
+            from .ui.strings import isolate
+
+            text = f"{isolate(self._agent())} · {self.step}"  # e.g. "Claude Code · Clicking “Send”"
+        else:
+            text = self.tr("mcp.working", agent=self._agent())
+        self.presence.set(STATE_BLOOM.get(state, "ai"), "mic" if state == "listening" else "loader", text, stop=True)
+        self.top.adjustSize()
+        g = self.screen_geo
+        self.top.move(g.x() + (g.width() - self.top.width()) // 2, g.y() + 8)
+        if not self.top.isVisible():
+            self.top.show()
+
+    def _idle(self) -> None:
+        self.glow.set_state("idle")
+        self.top.hide()
+        self.step = ""
+
+    def _stop(self) -> None:
+        if self.desktop is not None:
+            self.desktop.user_stop()
+        self._idle()
+
     def _on(self, kind: str, args: tuple) -> None:
         if kind == "state":
             self._hide.stop()
             self.glow.set_state(args[0])
+            if args[0] in ("acting", "listening", "thinking"):
+                self._show_presence(args[0])
+            elif args[0] == "idle":
+                self.top.hide()
+        elif kind == "step":
+            from .ui.describe import describe
+
+            try:
+                self.step = describe(args[0])
+            except Exception:
+                self.step = ""
+            if self.top.isVisible():
+                self._show_presence(self.glow.state if self.glow.state in ("acting", "listening") else "acting")
         elif kind == "idle_after":
             self._hide.start(int(args[0] * 1000))
         elif kind == "point":

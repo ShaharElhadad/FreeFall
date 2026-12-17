@@ -90,7 +90,23 @@ def tr(key: str, **kw) -> str:
 
 
 def quoted(text: str) -> str:
-    return tr("fmt.quote", text=text)
+    # the quoted text keeps its own direction (an English name inside Hebrew, or the reverse)
+    return tr("fmt.quote", text=isolate(text))
+
+
+def _rtl_char(c: str) -> bool:
+    return "\u0590" <= c <= "\u08ff" or "\ufb1d" <= c <= "\ufdff" or "\ufe70" <= c <= "\ufeff"
+
+
+def isolate(text: str) -> str:
+    """Wrap text that runs the other way than the interface (an English name inside Hebrew,
+    or the reverse) in a Unicode first-strong isolate, so the sentence around it stays in order."""
+    if not text:
+        return text
+    rtl_ui = is_rtl()
+    letters = [c for c in text if c.isalpha()]
+    other = any((not _rtl_char(c)) if rtl_ui else _rtl_char(c) for c in letters)
+    return f"\u2068{text}\u2069" if other else text
 
 
 # Backwards compatibility for code and tests that read the tables directly.

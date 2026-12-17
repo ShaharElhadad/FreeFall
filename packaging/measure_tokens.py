@@ -71,6 +71,26 @@ def open_in_chrome(url: str) -> None:
     raise SystemExit("Chrome was not found")
 
 
+PAGE_TITLES = {FORM: "FreeFall test form", WIKI: "Parachuting"}
+
+
+def bring_to_front(title: str) -> None:
+    """A new Chrome window opened by a background script may stay behind; bring it forward."""
+    if not title:
+        return
+    try:
+        from freefall import winutil
+        from freefall.mcp_server import _windows
+
+        for hwnd, t, _proc in _windows():
+            if title.lower() in t.lower():
+                winutil.activate(hwnd)
+                time.sleep(0.5)
+                return
+    except Exception:
+        pass
+
+
 def run(model: str, prompt: str, mcp_config: Path, cwd: Path) -> dict:
     claude = shutil.which("claude") or "claude"
     cmd = [claude, "-p", prompt, "--output-format", "json", "--model", model, "--strict-mcp-config",
@@ -117,9 +137,11 @@ def main() -> int:
             if page:
                 open_in_chrome(page)
                 time.sleep(4)
+                bring_to_front(PAGE_TITLES.get(page, ""))
             row = {"model": model, "scenario": name, **run(model, prompt, freefall if uses else empty, tmp)}
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
+            Path(args.out).write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")  # kept if stopped
     Path(args.out).write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print("\n| model | scenario | ok | seconds | steps | context | added by FreeFall | processed | output | cost $ |")

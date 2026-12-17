@@ -1,6 +1,6 @@
 """Global hotkey and low-level input hooks (Windows).
 
-* A registered hotkey (default ctrl+alt+space) summons FreeFall from anywhere.
+* A registered hotkey (default ctrl+space) summons FreeFall from anywhere.
 * While the agent is working ("armed"):
     - a physical Escape press stops it immediately;
     - a physical click or keypress pauses it, so the user can take over.

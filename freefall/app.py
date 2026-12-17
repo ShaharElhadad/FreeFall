@@ -612,7 +612,9 @@ class Controller(QObject):
         self.quit()
 
     def _apply_mouse_speed(self, speed: str) -> None:
-        travel = {'deliberate': 0.45, 'balanced': 0.16, 'fast': 0.0}.get(speed, 0.16)
+        from .config import mouse_travel_s
+
+        travel = mouse_travel_s(speed)
         self.executor.travel_s = travel
         self.glow.travel_s = travel
 
