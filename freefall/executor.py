@@ -391,7 +391,7 @@ class Executor:
                                 d.type_text(run, 0.0, settle=self._settle_on(reader))
                                 run = ""
                             if ch != "\0":
-                                self._paste(ch)
+                                self._paste(ch, settle=self._settle_on(reader))
                         return ActionResult(True)
             with self._keyboard_focus():
                 d.type_text(text, self.speed.type_chunk_delay)
@@ -674,7 +674,7 @@ class Executor:
         process = (self.foreground().process or "").lower()
         return bool(process) and not is_browser(process) and process not in TERMINALS
 
-    def _paste(self, text: str) -> ActionResult:
+    def _paste(self, text: str, settle=None) -> ActionResult:
         d = self.driver
         try:
             previous = d.clipboard_get()
@@ -684,8 +684,17 @@ class Executor:
             d.clipboard_set(text)
         except Exception as e:
             return ActionResult(False, f"Could not use the clipboard ({e}); type the text instead.")
-        d.press_combo(["ctrl"], "v")
-        time.sleep(0.5)  # the target app reads the clipboard asynchronously
+        if settle is not None:
+            # hold Ctrl+V until the text is in: Windows 11 Notepad reads Ctrl late, and typed "v"
+            d.key("ctrl", True)
+            d.key("v", True)
+            settle()
+            d.key("v", False)
+            d.key("ctrl", False)
+            time.sleep(0.05)
+        else:
+            d.press_combo(["ctrl"], "v")
+            time.sleep(0.5)  # the target app reads the clipboard asynchronously
         if previous is not None:
             try:
                 d.clipboard_set(previous)
