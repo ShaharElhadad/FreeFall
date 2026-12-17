@@ -830,20 +830,80 @@ class IconButton(QAbstractButton):
         icons.draw(p, self.icon_name, c, QRectF(r.center().x() - s / 2, r.center().y() - s / 2, s, s))
 
 
+class BrandOrb(QWidget):
+    """FreeFall's "ff" mark with a halo in the state's colour; the halo breathes
+    while FreeFall listens or works. (Where Skydive shows its icon, FreeFall shows its own.)"""
+
+    LIVE = {"ai", "attention"}
+
+    def __init__(self, size: int = 22, parent=None):
+        super().__init__(parent)
+        self.kind = "idle"
+        self.mark = size
+        self.setFixedSize(size + 10, size + 10)  # room for the halo
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._pm = None
+
+    def set_state(self, kind: str, icon: str = "") -> None:
+        self.kind = kind
+        if kind in self.LIVE:
+            self._timer.start(33)
+        else:
+            self._timer.stop()
+        self.update()
+
+    def _tick(self):
+        self._phase = (self._phase + 0.06) % (2 * math.pi)
+        self.update()
+
+    def paintEvent(self, _):
+        from pathlib import Path
+
+        from PySide6.QtGui import QPixmap
+
+        if self._pm is None:
+            self._pm = QPixmap(str(Path(__file__).resolve().parent.parent / "assets" / "logo" / "mark-white.png"))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        full = QRectF(self.rect())
+        c = full.center()
+        # halo in the state's colour, around the circle
+        halo = QColor(BLOOMS.get(self.kind, BLOOMS["idle"])[1])
+        breathe = (math.sin(self._phase) + 1) / 2 if self.kind in self.LIVE else 0.35
+        g = QRadialGradient(c, full.width() / 2)
+        h0 = QColor(halo); h0.setAlphaF(0.30 + 0.45 * breathe)
+        h1 = QColor(halo); h1.setAlphaF(0.0)
+        g.setColorAt(0.62, h0)
+        g.setColorAt(1.0, h1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(full)
+        # the whole circle in the logo's ink, the white ff mark large inside it
+        m = self.mark
+        circle = QRectF(c.x() - m / 2, c.y() - m / 2, m, m)
+        p.setBrush(QColor("#121214"))
+        p.drawEllipse(circle)
+        inner = m * 0.86
+        p.drawPixmap(QRectF(c.x() - inner / 2, c.y() - inner / 2 + 0.5, inner, inner).toRect(), self._pm)
+
+
 class Presence(QWidget):
-    """A small orb and a short state label under the pill ("Listening", "Clicking Send")."""
+    """FreeFall's mark and a short state label under the pill ("Listening", "Clicking Send")."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(6, 4, 12, 4)
-        lay.setSpacing(8)
-        self.orb = StatusOrb(22)
+        lay.setContentsMargins(0, 0, 14, 0)
+        lay.setSpacing(4)
+        self.orb = BrandOrb(26)
         self.label = Label("", 12, QFont.Medium, "primary")
         lay.addWidget(self.orb)
         lay.addWidget(self.label)
-        self.radius = 15.0
-        self.setFixedHeight(30)
+        self.radius = 18.0
+        self.setFixedHeight(36)
         manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
 
     def set(self, kind: str, icon: str, text: str) -> None:

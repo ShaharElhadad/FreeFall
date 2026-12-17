@@ -23,6 +23,7 @@ from .theme import BLOOMS, STATE_BLOOM, font
 GLOW_STATES = {"thinking", "acting", "paused", "confirming"}
 CURSOR_HOLD = 1.6  # seconds the AI cursor stays after an action
 POINTER = [(6, 4), (21, 11.6), (14.4, 13.6), (11.1, 20.2)]  # design geometry, 26px box
+LIME = "#C6F432"  # the accent of the "ff" logo
 
 
 def pointer_path(scale: float = 1.0) -> QPainterPath:
@@ -196,9 +197,11 @@ class ScreenGlow(QWidget):
         p.setPen(QPen(QColor("#FFFFFF"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(QColor("#FFFFFF"))
         p.drawPath(path)
-        brand = QColor("#2F6FEB")
-        p.setPen(QPen(brand, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(brand)
+        # FreeFall's pointer, in the colours of its "ff" mark: ink body, lime tag
+        ink = QColor("#121214")
+        brand = QColor(LIME)
+        p.setPen(QPen(ink, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(ink)
         p.drawPath(path)
         if label:
             f = font(12, QFont.DemiBold)
@@ -213,7 +216,7 @@ class ScreenGlow(QWidget):
             p.setBrush(brand)
             p.drawRoundedRect(tag, 10, 10)
             p.setFont(f)
-            p.setPen(QColor("#FFFFFF"))
+            p.setPen(QColor("#121214"))
             p.drawText(tag, Qt.AlignCenter, label)
         p.restore()
 
