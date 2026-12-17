@@ -200,6 +200,34 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
     user32.GetKeyState.argtypes = (ctypes.c_int,)
     user32.GetKeyState.restype = ctypes.c_short
 
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                    ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+    user32.GetGUIThreadInfo.argtypes = (wintypes.DWORD, ctypes.POINTER(GUITHREADINFO))
+    user32.SendMessageTimeoutW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                           wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+
+    def _focus_window() -> int:
+        """The window that receives the keys (the focused control of the foreground app)."""
+        gti = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+        if user32.GetGUIThreadInfo(0, ctypes.byref(gti)):
+            return gti.hwndFocus or gti.hwndActive or 0
+        return user32.GetForegroundWindow() or 0
+
+    def _wait_until_read(hwnd: int, timeout_ms: int = 300) -> None:
+        """Return once the app has taken the keys sent so far. A message sent to its window is
+        answered only when its thread is back in its message loop; doing it twice means the key
+        queued before it has been read (and turned into text) too."""
+        if not hwnd:
+            return
+        res = ctypes.c_size_t()
+        for _ in range(2):
+            if not user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002, timeout_ms, ctypes.byref(res)):  # WM_NULL
+                return  # SMTO_ABORTIFHUNG: a hung app is not waited for
+
     INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
     MOUSEEVENTF_MOVE = 0x0001
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
@@ -343,7 +371,8 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
             lang = (layout or 0) & 0x3FF
             ime = lang in (0x04, 0x11, 0x12)  # Chinese, Japanese, Korean: keys would go through the IME
             caps = bool(user32.GetKeyState(0x14) & 1)
-            pace = max(chunk_delay, 0.004)
+            target = _focus_window()
+            pace = chunk_delay
             for ch in text:
                 batch: list[INPUT] = []
                 if ch == "\n" or ch == "\t":
@@ -365,7 +394,12 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                             batch.append(_kbd(0, code, KEYEVENTF_UNICODE))
                             batch.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
                 _send(batch)
-                time.sleep(pace)
+                # Wait for the app to take this character before the next one: an app busy for a
+                # moment (Windows 11 Notepad checking spelling after a space) otherwise reads the
+                # queued characters wrong ("FreeFall was here" became "FreeFall eeeeeeee").
+                _wait_until_read(target)
+                if pace:
+                    time.sleep(pace)
 
         @staticmethod
         def _layout_key(ch: str, layout) -> tuple[int, int, bool] | None:

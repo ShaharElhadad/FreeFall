@@ -121,6 +121,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--models", default="claude-haiku-5-5,claude-sonnet-5-5,claude-opus-5-5,claude-fable-5-2")
     ap.add_argument("--out", default="token-measurements.json")
+    ap.add_argument("--only", default="", help="run only scenarios whose name contains this, e.g. desktop")
     args = ap.parse_args()
 
     cmd = server_command()
@@ -136,6 +137,8 @@ def main() -> int:
     rows = []
     for model in args.models.split(","):
         for name, uses, page, prompt in SCENARIOS:
+            if args.only and args.only.lower() not in name.lower() and not name.startswith(("baseline", "FreeFall connected")):
+                continue
             if page:
                 open_in_chrome(page)
                 time.sleep(4)
