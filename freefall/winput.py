@@ -361,7 +361,7 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
                     mods.append("shift")
             super().press_combo(mods, key, repeat)
 
-        def type_text(self, text: str, chunk_delay: float = 0.0) -> None:
+        def type_text(self, text: str, chunk_delay: float = 0.0, settle=None) -> None:
             """Type like a real keyboard: each character the active keyboard layout has is
             sent as its own key (with Shift when needed); only characters it lacks (emoji,
             Hebrew on an English layout, ...) go as Unicode "packets". Some apps (Windows 11
@@ -374,30 +374,38 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
             target = _focus_window()
             pace = chunk_delay
             for ch in text:
-                batch: list[INPUT] = []
+                down: list[INPUT] = []
+                up: list[INPUT] = []
                 if ch == "\n" or ch == "\t":
                     vk = 0x0D if ch == "\n" else 0x09
-                    batch += [_kbd(vk, 0, 0), _kbd(vk, 0, KEYEVENTF_KEYUP)]
+                    down.append(_kbd(vk, 0, 0))
+                    up.append(_kbd(vk, 0, KEYEVENTF_KEYUP))
                 else:
                     keys = None if ime or (caps and ch.isalpha()) else self._layout_key(ch, layout)
                     if keys is not None:
                         vk, scan, shift = keys
                         if shift:
-                            batch.append(_kbd(0xA0, 0x2A, 0))  # left shift
-                        batch += [_kbd(vk, scan, 0), _kbd(vk, scan, KEYEVENTF_KEYUP)]
+                            down.append(_kbd(0xA0, 0x2A, 0))  # left shift
+                        down.append(_kbd(vk, scan, 0))
+                        up.append(_kbd(vk, scan, KEYEVENTF_KEYUP))
                         if shift:
-                            batch.append(_kbd(0xA0, 0x2A, KEYEVENTF_KEYUP))
+                            up.append(_kbd(0xA0, 0x2A, KEYEVENTF_KEYUP))
                     else:
                         units = ch.encode("utf-16-le")
                         for i in range(0, len(units), 2):
                             code = int.from_bytes(units[i : i + 2], "little")
-                            batch.append(_kbd(0, code, KEYEVENTF_UNICODE))
-                            batch.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-                _send(batch)
-                # Wait for the app to take this character before the next one: an app busy for a
-                # moment (Windows 11 Notepad checking spelling after a space) otherwise reads the
-                # queued characters wrong ("FreeFall was here" became "FreeFall eeeeeeee").
-                _wait_until_read(target)
+                            down.append(_kbd(0, code, KEYEVENTF_UNICODE))
+                            up.append(_kbd(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+                if settle is not None:
+                    # Hold the keys until the character is really in the text: apps that take
+                    # keys asynchronously (Windows 11 Notepad) read Shift and Unicode packets
+                    # late, so "The quick brown fox" came out as "The ggggg ggggg ggg".
+                    _send(down)
+                    settle()
+                    _send(up)
+                else:
+                    _send(down + up)
+                    _wait_until_read(target)
                 if pace:
                     time.sleep(pace)
 

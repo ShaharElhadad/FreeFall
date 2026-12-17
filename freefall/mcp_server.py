@@ -97,6 +97,7 @@ class Desktop:
         from .config import mouse_travel_s
 
         self.ex.travel_s = mouse_travel_s(s.mouse_speed)  # the pointer glides, as with FreeFall's own agent
+        self.ex.typing_style = s.typing_style
         self.ex.should_abort = lambda: self._stopped
         self.ex.on_annotate = lambda marks, clear: self.signals("annotate", (marks, clear))
         self.log = ActionLog(s.keep_action_log)

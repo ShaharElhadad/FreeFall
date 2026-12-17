@@ -86,6 +86,7 @@ class Controller(QObject):
         self.executor.background_pointer = settings.background_pointer
         self.executor.on_annotate = lambda marks, clear: self.bridge.annotate.emit(marks, clear)
         self._apply_mouse_speed(settings.mouse_speed)
+        self.executor.typing_style = settings.typing_style
         self.session.browser_text_first = settings.browser_text_first
         self.session.live_view = settings.live_view
         self._return_focus_to = 0
@@ -537,6 +538,8 @@ class Controller(QObject):
             self.executor.background_pointer = s.background_pointer
         elif key == "mouse_speed":
             self._apply_mouse_speed(s.mouse_speed)
+        elif key == "typing_style":
+            self.executor.typing_style = s.typing_style
         elif key == "browser_text_first":
             self.session.browser_text_first = s.browser_text_first
         elif key == "speed":

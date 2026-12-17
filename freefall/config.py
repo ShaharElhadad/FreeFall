@@ -73,6 +73,7 @@ class Settings:
 
     # Control & safety
     hotkey_summon: str = "ctrl+space"
+    typing_style: str = "type"  # desktop apps on Windows: "type" (letter by letter, checked) or "paste"
     pause_on_user_input: bool = False  # a physical click or keypress pauses the agent
     live_view: bool = True  # watch the screen while acting (what happened in between, settle detection)
     browser_text_first: bool = True  # in browsers, read pages as text instead of screenshots

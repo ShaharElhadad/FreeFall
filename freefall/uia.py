@@ -145,6 +145,11 @@ class Inspector:
     def current_rect(self, element_id: int) -> tuple[int, int, int, int]:
         return self.get(element_id).rect
 
+    def focused_text(self):
+        """A reader for the text of the focused field or document (a callable returning its
+        length), or None when the app does not expose it."""
+        return None
+
 
 last_error: Optional[str] = None  # why UI Automation is unavailable, for diagnostics
 
@@ -225,6 +230,26 @@ if sys.platform == "win32":  # pragma: no cover - Windows only
             self._local.mod = UIA
             self._local.cache = cache
             return uia
+
+        def focused_text(self):
+            try:
+                uia = self._client()
+                mod = self._local.mod
+                el = uia.GetFocusedElement()
+                pat = el.GetCurrentPattern(self.PATTERN["text"])
+                if not pat:
+                    return None
+                tp = pat.QueryInterface(mod.IUIAutomationTextPattern)
+                tp.DocumentRange.GetText(-1)  # readable?
+            except Exception:
+                return None
+
+            def length() -> int:
+                try:
+                    return len(tp.DocumentRange.GetText(-1))
+                except Exception:
+                    return -1
+            return length
 
         def snapshot(self, hwnd, query="", include_text=False, bounds=None):
             """List elements, trying three ways in order (fast cached query,
