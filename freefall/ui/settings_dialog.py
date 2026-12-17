@@ -300,8 +300,8 @@ class SettingsWindow(QWidget):
     def _restyle(self):
         t = current()
         self.setStyleSheet(
-            f"SettingsWindow, QScrollArea, QScrollArea > QWidget > QWidget {{ background:{css(t.bg_card) if not t.dark else '#161C28'}; }}"
-            f" QScrollArea {{ background: {'#FFFFFF' if not t.dark else '#161C28'}; }}"
+            f"SettingsWindow, QScrollArea, QScrollArea > QWidget > QWidget {{ background:{css(t.bg_card) if not t.dark else '#18181B'}; }}"
+            f" QScrollArea {{ background: {'#FFFFFF' if not t.dark else '#18181B'}; }}"
             f" QSpinBox {{ color:{css(t.text_primary)}; background:{css(t.bg_row)}; border:1px solid {css(t.hairline)};"
             f" border-radius:10px; padding:0 8px; }}"
             f" QScrollBar:vertical {{ background:transparent; width:10px; margin:4px 2px; }}"
@@ -311,7 +311,7 @@ class SettingsWindow(QWidget):
         pal = self.palette()
         from PySide6.QtGui import QPalette
 
-        pal.setColor(QPalette.Window, QColor("#FFFFFF") if not t.dark else QColor("#161C28"))
+        pal.setColor(QPalette.Window, QColor("#FFFFFF") if not t.dark else QColor("#18181B"))
         self.setPalette(pal)
 
     def _goto(self, key: str, item: NavItem):

@@ -18,12 +18,11 @@ from PySide6.QtWidgets import QWidget
 from .. import winutil
 from ..geometry import Rect
 from .strings import direction, tr
-from .theme import BLOOMS, STATE_BLOOM, font
+from .theme import BLOOMS, LIME, STATE_BLOOM, font
 
 GLOW_STATES = {"thinking", "acting", "paused", "confirming"}
 CURSOR_HOLD = 1.6  # seconds the AI cursor stays after an action
 POINTER = [(6, 4), (21, 11.6), (14.4, 13.6), (11.1, 20.2)]  # design geometry, 26px box
-LIME = "#C6F432"  # the accent of the "ff" logo
 
 
 def pointer_path(scale: float = 1.0) -> QPainterPath:
@@ -249,7 +248,7 @@ class ScreenGlow(QWidget):
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(shadow, 7))
             p.drawEllipse(r.translated(0, 1.5))
-            p.setPen(QPen(ink if m.get("color") else QColor("#2F6FEB"), 4))
+            p.setPen(QPen(ink if m.get("color") else QColor(LIME), 4))
             p.drawEllipse(r)
         elif kind == "text" and m.get("text"):
             self._paint_bubble(p, m)

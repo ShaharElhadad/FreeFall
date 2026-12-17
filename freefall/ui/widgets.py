@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import icons
-from .theme import BLOOMS, VOICE_GRADIENT, css, current, font, manager
+from .theme import BLOOMS, ON_BLOOM, VOICE_GRADIENT, css, current, font, manager
 
 
 def themed(widget: QWidget, fn: Callable[[], None]) -> None:
@@ -491,7 +491,7 @@ class StatusOrb(QWidget):
             p.translate(r.center())
             p.rotate(self._spin)
             p.translate(-r.center())
-        icons.draw(p, self.icon_name, QColor("#FFFFFF"), ir)
+        icons.draw(p, self.icon_name, QColor(ON_BLOOM.get(self.kind, "#FFFFFF")), ir)
 
 
 class VoiceBars(QWidget):
@@ -682,7 +682,7 @@ class Select(QComboBox):
             f" QComboBox::drop-down {{ border:none; width:28px; }}"
             f" QComboBox::down-arrow {{ image:url({path}); width:16px; height:16px; }}"
             f" QComboBox QAbstractItemView {{ color:{css(t.text_primary)}; background:{css(t.bg_card)};"
-            f" selection-background-color:{css(t.brand)}; selection-color:white; border:1px solid {css(t.hairline)};"
+            f" selection-background-color:{css(t.brand)}; selection-color:{css(t.on_brand)}; border:1px solid {css(t.hairline)};"
             f" border-radius:10px; padding:4px; outline:0; }}")
 
 
@@ -700,7 +700,7 @@ class LineField(QLineEdit):
         t = current()
         self.setStyleSheet(
             f"QLineEdit {{ color:{css(t.text_primary)}; background:{css(t.bg_row)}; border:1px solid {css(t.hairline)};"
-            f" border-radius:12px; padding:0 12px; selection-background-color:{css(t.brand)}; }}"
+            f" border-radius:12px; padding:0 12px; selection-background-color:{css(t.brand)}; selection-color:{css(t.on_brand)}; }}"
             f" QLineEdit:focus {{ border:1px solid {css(t.brand)}; }}")
 
 
@@ -756,11 +756,11 @@ class GlassPill(QFrame):
         path.addRoundedRect(r, self.radius, self.radius)
         g = QLinearGradient(r.topLeft(), r.bottomLeft())
         if t.dark:
-            g.setColorAt(0, QColor(36, 44, 60, 245))
-            g.setColorAt(1, QColor(22, 27, 38, 245))
+            g.setColorAt(0, QColor(40, 41, 45, 245))
+            g.setColorAt(1, QColor(22, 22, 25, 245))
         else:
-            g.setColorAt(0, QColor(222, 240, 255, 245))
-            g.setColorAt(1, QColor(190, 224, 255, 245))
+            g.setColorAt(0, QColor(255, 255, 255, 245))
+            g.setColorAt(1, QColor(240, 243, 230, 245))
         p.fillPath(path, g)
         rim = QColor(t.brand)
         rim.setAlphaF(0.75 if self.focused else 0.5)
