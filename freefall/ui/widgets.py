@@ -832,7 +832,7 @@ class IconButton(QAbstractButton):
 
 class BrandOrb(QWidget):
     """FreeFall's "ff" mark with a halo in the state's colour; the halo breathes
-    while FreeFall listens or works. (Where Skydive shows its icon, FreeFall shows its own.)"""
+    while FreeFall listens or works."""
 
     LIVE = {"ai", "attention"}
 
