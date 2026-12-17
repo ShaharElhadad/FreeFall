@@ -901,6 +901,8 @@ class _Ui:
     def _show_presence(self, state: str) -> None:
         from .ui.theme import STATE_BLOOM
 
+        if os.environ.get("FREEFALL_TOP_LABEL") == "0":
+            return  # started by FreeFall's own bar, which shows the steps itself
         if state == "listening":
             text = self.tr("mcp.listening", agent=self._agent())
         elif self.step:
