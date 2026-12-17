@@ -60,6 +60,8 @@ More control:
   answer) without clicking.
 - `listen` hears the user through the microphone; `transcribe` turns a recording (voice message,
   meeting, video) into text, with speakers and timestamps when asked.
+- Work in the browser the user already has open: `navigate` brings it to the front and opens your first
+  page in a new tab there; never start another browser window.
 - `draw_shape` draws SVG or a traced picture precisely; `trace_shape` copies a logo from the screen or a file.
   When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being
   drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.
@@ -109,6 +111,7 @@ class Desktop:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="freefall-mcp")
         self._stopped_at = 0.0
         self._stopped = False
+        self._tab_opened = False  # the agent's own browser tab is open
         self._last_call = 0.0
 
     # -- the user's Esc ------------------------------------------------------
@@ -254,6 +257,54 @@ class Desktop:
         if fixed:
             out[0] += " " + fixed
         return out
+
+    # -- the browser the user already has open --------------------------------------------
+
+    BROWSER_WORDS = {"chrome": "chrome", "google chrome": "chrome", "כרום": "chrome", "edge": "msedge",
+                     "microsoft edge": "msedge", "firefox": "firefox", "brave": "brave", "opera": "opera",
+                     "vivaldi": "vivaldi", "browser": "", "the browser": "", "דפדפן": ""}
+
+    def _open_browser_window(self, prefer: str = "") -> int:
+        """An open browser window (the one asked for if it is open), brought to the front; 0 if none."""
+        from .uia import is_browser
+
+        wins = [w for w in _windows() if is_browser(w[2])]
+        if prefer:
+            wins = [w for w in wins if prefer in w[2]] or wins
+        if not wins:
+            return 0
+        hwnd = wins[0][0]  # front-most
+        if self.ex.foreground().hwnd != hwnd:
+            winutil.activate(hwnd)
+            time.sleep(0.25)
+        return hwnd
+
+    def navigate(self, url: str, new_tab: Optional[bool], observe: Observe) -> list:
+        from .uia import is_browser
+
+        if not is_browser(self.ex.foreground().process) and not self._open_browser_window():
+            open_anything(url if "://" in url else "https://" + url)  # no browser open at all: start one
+            time.sleep(2.0)
+            self._tab_opened = True
+            return [f"Opened {url} in the browser."] + (self.screenshot() if observe == "screenshot" else [])
+        if new_tab is None:
+            new_tab = not self._tab_opened  # your first page gets its own tab; the user's tabs stay as they are
+        self._tab_opened = True
+        return self.act(Action("navigate", text=url, element_action="new_tab" if new_tab else ""), observe)
+
+    def open_in_open_browser(self, target: str, observe: Observe):
+        """`open` for a URL or a browser name: use the browser that is already open, if any."""
+        t = target.strip()
+        word = self.BROWSER_WORDS.get(t.lower())
+        is_url = "://" in t or t.lower().startswith("www.")
+        if word is None and not is_url:
+            return None
+        if not self._open_browser_window(word or ""):
+            return None  # no browser open: start one the usual way
+        if is_url:
+            return self.navigate(t, None, observe)
+        return [f"Switched to the browser that is already open ({self.ex.foreground().describe()})."] + (
+            self.screenshot() if observe == "screenshot" else [])
 
     def type_here(self, text: str, kind: str, observe: Observe) -> list:
         """Type where the cursor is, then check that the focused field shows it."""
@@ -501,10 +552,15 @@ def build_server(desktop: Desktop):
         return await call("read_page", lambda: d.act(a))
 
     @server.tool()
-    async def navigate(url: str, observe: Observe = "auto") -> list:
-        """Open an address in the active browser tab and wait for the page."""
-        a = tool_action("navigate", {"url": url})
-        return await call("navigate", lambda: d.act(a, observe))
+    async def navigate(
+        url: str,
+        new_tab: Annotated[Optional[bool], Field(description="Open it in a new tab. Default: a new tab "
+                                                             "for your first page, then the same tab.")] = None,
+        observe: Observe = "auto",
+    ) -> list:
+        """Open an address in the browser the user already has open (it is brought to the front;
+        no new browser window), and wait for the page."""
+        return await call("navigate", lambda: d.navigate(url, new_tab, observe))
 
     @server.tool()
     async def draw_path(
@@ -638,6 +694,9 @@ def build_server(desktop: Desktop):
     ) -> list:
         """Open an app, a file or a URL (like the Run dialog on Windows, `open` on macOS, xdg-open on Linux)."""
         def run():
+            used = d.open_in_open_browser(target, observe)
+            if used is not None:
+                return used
             try:
                 open_anything(target)
             except OSError as e:

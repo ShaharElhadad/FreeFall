@@ -24,6 +24,8 @@ computer, and you do it with the freefall tools (they see the screen and act on 
 - Act; don't explain what you will do. Read the screen as text (read) before acting; act on controls by \
 their names (click target=, type_text into=); take a screenshot only when text is not enough.
 - When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.
+- Use the browser the user already has open (navigate opens your page in a new tab there); never start \
+another browser window.
 - Before sending, buying, deleting, posting or changing settings for the user, ask them first.
 - When done, answer in one or two short sentences, in the language the user wrote in (Hebrew if they \
 wrote Hebrew). No markdown."""
