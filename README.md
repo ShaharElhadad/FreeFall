@@ -1,6 +1,13 @@
-# Freefall: voice-controlled computer use for Windows
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+    <img src="docs/logo-light.png" alt="FreeFall" width="140">
+  </picture>
+</p>
 
-![Freefall at work: the command bar asks for approval before sending an email](docs/preview.png)
+# FreeFall: voice-controlled computer use for Windows
+
+![FreeFall at work: the command bar asks for approval before sending an email](docs/preview.png)
 
 **עברית למטה · English below**
 
@@ -8,13 +15,13 @@
 
 ## עברית
 
-Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחשב (או להקליד לו) ולראות אותו מבצע את העבודה בזמן אמת. היא רואה את המסך, לוחצת, מקלידה, גוללת ועוברת בין אפליקציות. אפשר לקטוע אותה באמצע ולתקן ("לא, את הקובץ השני"), להשהות או לעצור בכל רגע.
+FreeFall היא אפליקציית Windows שמאפשרת לדבר אל המחשב (או להקליד לו) ולראות אותו מבצע את העבודה בזמן אמת. היא רואה את המסך, לוחצת, מקלידה, גוללת ועוברת בין אפליקציות. אפשר לקטוע אותה באמצע ולתקן ("לא, את הקובץ השני"), להשהות או לעצור בכל רגע.
 
 זה בנייה מקורית (clean-room) לפי ההתנהגות הפומבית של Skydive של OpenAI, שיצאה ל-Mac בלבד. לא נעשה שימוש בקוד, בעיצוב או בנכסים של OpenAI, והפרויקט אינו קשור ל-OpenAI.
 
 ### מה יש בה
 
-| יכולת | איך זה עובד ב-Freefall |
+| יכולת | איך זה עובד ב-FreeFall |
 |---|---|
 | דיבור או הקלדה | `Ctrl+Alt+Space` פותח את סרגל הפקודות. המיקרופון מאזין ברציפות ומזהה סוף משפט אוטומטית |
 | שליטה במחשב בזמן אמת | צילומי מסך בזיכרון בלבד, ולחיצות והקלדות דרך `SendInput` של Windows. הקלדה ב-Unicode, כך שעברית עובדת בכל פריסת מקלדת |
@@ -35,8 +42,8 @@ Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחש
 
 1. Python 3.10 ומעלה ב-Windows 10 (גרסה 2004 ומעלה) או Windows 11.
 2. ```powershell
-   git clone https://github.com/ShaharElhadad/skydive-windows
-   cd skydive-windows
+   git clone https://github.com/ShaharElhadad/FreeFall
+   cd FreeFall
    pip install -e .
    # אופציונלי: זיהוי דיבור מקומי בלי ענן
    pip install -e ".[local-voice]"
@@ -44,8 +51,8 @@ Freefall היא אפליקציית Windows שמאפשרת לדבר אל המחש
 3. מפתח API (הוא נשמר ב-Windows Credential Manager, לא בקובץ):
    - **Claude**: מריצים `ant auth login`, או מגדירים `ANTHROPIC_API_KEY`, או מזינים מפתח בהגדרות.
    - **OpenAI**: מגדירים `OPENAI_API_KEY` או מזינים מפתח בהגדרות. המפתח הזה משמש גם לזיהוי דיבור.
-4. הרצה: `python -m freefall`, או `Freefall.exe` מתוך ה-artifact של GitHub Actions (בלשונית Actions, בהרצה האחרונה).
-5. בדיקה עצמית בלי AI: `python -m freefall --selftest`, או מתפריט המגש ← "בדיקה עצמית" (כולל בדיקת UI Automation; הדוח נשמר ב-`%APPDATA%\Freefall\selftest.txt`)
+4. הרצה: `python -m freefall`, או `FreeFall.exe` מתוך ה-artifact של GitHub Actions (בלשונית Actions, בהרצה האחרונה).
+5. בדיקה עצמית בלי AI: `python -m freefall --selftest`, או מתפריט המגש ← "בדיקה עצמית" (כולל בדיקת UI Automation; הדוח נשמר ב-`%APPDATA%\FreeFall\selftest.txt`)
 6. קול: עם מפתח ElevenLabs (בהגדרות ← קול) הזיהוי וההקראה עוברים ל-ElevenLabs; בלי מפתח נעשה שימוש ב-OpenAI / Whisper מקומי ובקול של Windows.
 
 ### שימוש
@@ -63,11 +70,11 @@ python -m freefall --benchmark --speed fastest --runs 3
 python -m freefall --benchmark --tasks draw --provider openai --model <model>
 ```
 
-נפתח חלון עם שש משימות: להעתיק ציור (שורטט במיוחד לבדיקה) לריבוע ריק, להקליד פסקה בעברית ובאנגלית, ללחוץ על שמונה עיגולים לפי הסדר, למלא טופס של 9 שדות ולשלוח, למיין טבלה לפי מחיר ולהזין סכום, ולהעתיק קודים מחלון שני. לכל משימה נמדדים זמן כולל, מספר צעדים, זמן מודל, זמן עד התגובה הראשונה, זמן ביצוע, טוקנים וציון דיוק. הדוח נשמר ב-`%APPDATA%\Freefall\benchmarks`. אם תשלח לי את הקובץ, אוכל לראות איפה הזמן הולך.
+נפתח חלון עם שש משימות: להעתיק ציור (שורטט במיוחד לבדיקה) לריבוע ריק, להקליד פסקה בעברית ובאנגלית, ללחוץ על שמונה עיגולים לפי הסדר, למלא טופס של 9 שדות ולשלוח, למיין טבלה לפי מחיר ולהזין סכום, ולהעתיק קודים מחלון שני. לכל משימה נמדדים זמן כולל, מספר צעדים, זמן מודל, זמן עד התגובה הראשונה, זמן ביצוע, טוקנים וציון דיוק. הדוח נשמר ב-`%APPDATA%\FreeFall\benchmarks`. אם תשלח לי את הקובץ, אוכל לראות איפה הזמן הולך.
 
 ### מגבלות ידועות
 
-- Windows חוסם הזרקת קלט לחלונות שרצים כמנהל (UAC), אלא אם גם Freefall רץ כמנהל. מסך האישור המאובטח של UAC לא נגיש לאף תוכנה.
+- Windows חוסם הזרקת קלט לחלונות שרצים כמנהל (UAC), אלא אם גם FreeFall רץ כמנהל. מסך האישור המאובטח של UAC לא נגיש לאף תוכנה.
 - זיהוי דיבור דורש מפתח OpenAI או את התוסף המקומי (`local-voice`). בלי אחד מהם אפשר רק להקליד.
 - שם מודל ה-OpenAI ניתן לשינוי בהגדרות (ברירת המחדל: `gpt-5.4`). צריך לבחור מודל שתומך בכלי `computer`.
 - הקוד נבדק בבדיקות אוטומטיות (כולל CI על Windows אמיתי), אבל לא מול ה-API החי של אף אחד מהספקים. ההרצה הראשונה עם מפתח היא הבדיקה האמיתית.
@@ -76,21 +83,21 @@ python -m freefall --benchmark --tasks draw --provider openai --model <model>
 
 ## English
 
-Freefall lets you talk to (or type at) your Windows PC and watch it do the work in real time. It sees the screen and clicks, types, scrolls and switches apps. You can interrupt mid-task with a correction ("no, the other file"), pause it, or stop it at any moment.
+FreeFall lets you talk to (or type at) your Windows PC and watch it do the work in real time. It sees the screen and clicks, types, scrolls and switches apps. You can interrupt mid-task with a correction ("no, the other file"), pause it, or stop it at any moment.
 
 It is an original, clean-room build modelled on the publicly described behaviour of OpenAI's Mac-only Skydive. It uses no OpenAI code, design or assets, and it is not affiliated with OpenAI.
 
 ### Features
 
-- **Designed UI.** Implements the Freefall design from Figma: a floating capsule with a detached mic, a status circle whose colour is the meaning (blue AI, orange needs approval, green done, red error), state cards (live transcript with voice bars, working steps, slide-to-approve, done, error), and a blue "pointer with tag" AI cursor. Light, dark or match Windows; Hebrew right-to-left by default, English optional; Heebo font bundled (OFL).
+- **Designed UI.** Implements the FreeFall design from Figma: a floating capsule with a detached mic, a status circle whose colour is the meaning (blue AI, orange needs approval, green done, red error), state cards (live transcript with voice bars, working steps, slide-to-approve, done, error), and a blue "pointer with tag" AI cursor. Light, dark or match Windows; Hebrew right-to-left by default, English optional; Heebo font bundled (OFL).
 - **First-run onboarding and settings.** Five onboarding steps (welcome, AI and key, mic test and language, look and shortcut, safety) and a settings window whose changes apply immediately.
 - **Speak or type.** `Ctrl+Alt+Space` summons the command bar. The mic listens continuously, with automatic end-of-utterance detection (ElevenLabs Scribe, OpenAI transcription or offline faster-whisper). Replies can be read aloud with an ElevenLabs voice, falling back to the Windows voice.
 - **Real-time control.** In-memory screenshots (mss), raw `SendInput` injection, Unicode typing (any language, any keyboard layout), and per-monitor DPI-correct coordinates.
 - **Live corrections.** A new instruction cancels the in-flight model request, skips the rest of the current action batch, and goes to the model as a correction.
-- **You stay in control.** Physical `Esc` stops it. Your own mouse or keyboard use pauses it ("continue" resumes). Freefall's own injected input is ignored by these hooks. A glowing screen border and click ripples show what it's doing. Freefall's windows are excluded from its own screenshots, and clicks that land on them pass through to the app underneath.
+- **You stay in control.** Physical `Esc` stops it. Your own mouse or keyboard use pauses it ("continue" resumes). FreeFall's own injected input is ignored by these hooks. A glowing screen border and click ripples show what it's doing. FreeFall's windows are excluded from its own screenshots, and clicks that land on them pass through to the app underneath.
 - **Confirmations.** A `confirm_action` tool makes the model ask before sending, buying, deleting, changing settings or submitting personal data. You answer with buttons or by voice (yes/no in English or Hebrew). OpenAI `pending_safety_checks` go through the same card.
 - **Speeds.** Default / Fast / Fastest change the thinking effort, the provider's fast mode, the screenshot budget and the settle delays. After every batch a fresh screenshot is attached to the last result, which saves one round trip per step.
-- **Privacy.** Screenshots and audio never touch the disk. There is an optional text-only action log (`%APPDATA%\Freefall\logs`).
+- **Privacy.** Screenshots and audio never touch the disk. There is an optional text-only action log (`%APPDATA%\FreeFall\logs`).
 - **Blocked apps.** The agent refuses to operate apps on this list (password managers by default).
 - **Reads the screen as structure.** Windows UI Automation gives the model the active window's buttons, fields, menus, list items and checkboxes, with names, values and exact boxes. The list is attached to screenshots, except in Fastest, where it's available on request via `ui_elements`. The model acts by id with `element_action`: click, invoke, set_value (fills a field instantly), toggle, select, expand. Password fields are never read or filled.
 - **Pipelined execution.** Each action starts as soon as the model finishes writing it, while the rest of the turn is still being generated. If you interrupt mid-turn, the model is told which actions already ran.
@@ -105,7 +112,7 @@ It is an original, clean-room build modelled on the publicly described behaviour
 pip install -e .                  # Python 3.10+, Windows 10 2004+ / 11
 pip install -e ".[local-voice]"   # optional offline speech recognition
 ant auth login                    # or set ANTHROPIC_API_KEY / OPENAI_API_KEY
-python -m freefall                # or run Freefall.exe from the CI artifact
+python -m freefall                # or run FreeFall.exe from the CI artifact
 python -m freefall --selftest     # capture + input + UI Automation check, no AI calls
 ```
 
@@ -127,7 +134,7 @@ A benchmark window runs six tasks:
 - **table:** sort a table by price, highest first (two header clicks), then enter the column total.
 - **windows:** copy five codes from a second window into the main one.
 
-Per task it reports wall time, steps, model time, mean time to first token, non-overlapped execution time, pipelined actions, tokens and the accuracy score. The JSON report goes to `%APPDATA%\Freefall\benchmarks`.
+Per task it reports wall time, steps, model time, mean time to first token, non-overlapped execution time, pipelined actions, tokens and the accuracy score. The JSON report goes to `%APPDATA%\FreeFall\benchmarks`.
 
 ### Architecture
 
@@ -156,14 +163,30 @@ freefall/
 pip install -e ".[dev]"
 QT_QPA_PLATFORM=offscreen pytest -q   # cross-platform unit tests
 pytest -q tests/windows               # real SendInput/capture tests (Windows)
-pyinstaller packaging/freefall.spec   # builds dist/Freefall/Freefall.exe
+pyinstaller packaging/freefall.spec   # builds dist/FreeFall/FreeFall.exe
 ```
 
-The GitHub Actions workflow runs everything above on `windows-latest`, and uploads `Freefall.exe` as an artifact. It includes an end-to-end typing test into Notepad and a scripted benchmark that draws, pastes and clicks into the benchmark window with real input.
+The GitHub Actions workflow runs everything above on `windows-latest`, and uploads `FreeFall.exe` as an artifact. It includes an end-to-end typing test into Notepad and a scripted benchmark that draws, pastes and clicks into the benchmark window with real input.
 
 ### Known limitations
 
-- Windows blocks input injection into elevated (admin) windows unless Freefall also runs elevated. The UAC secure desktop can't be automated by any app.
+- Windows blocks input injection into elevated (admin) windows unless FreeFall also runs elevated. The UAC secure desktop can't be automated by any app.
 - Voice needs an OpenAI key or the `local-voice` extra. Without either, type instead.
 - The OpenAI model is configurable (default `gpt-5.4`); pick one that supports the `computer` tool.
 - Everything is covered by automated tests (including CI on real Windows), but none of it has been run against either provider's live API yet. Your first run with a key is the real end-to-end test.
+
+---
+
+## רישיון · License
+
+**עברית:** FreeFall היא תוכנה חופשית ברישיון [GNU AGPL-3.0](LICENSE). מותר להשתמש בה, לשנות ולהפיץ אותה, בתנאי שגרסה ששונתה (גם כזו שמופעלת כשירות ברשת) מפורסמת עם כל קוד המקור שלה באותו רישיון. השם **FreeFall** והלוגו אינם חלק מהרישיון: ראו את [מדיניות הסימן המסחרי](TRADEMARKS.md). לארגונים שזקוקים לרישיון מסחרי אפשר לפנות דרך issue במאגר.
+
+**English:** FreeFall is free software under the [GNU AGPL-3.0](LICENSE). You may use, modify and
+share it; a modified version you distribute or offer over a network must come with its complete
+source code under the same license. Agents that connect to FreeFall over MCP are separate programs
+and are not affected. The **FreeFall** name and logo are not covered by the license: see the
+[trademark policy](TRADEMARKS.md). Organisations that need a commercial license can ask in an issue.
+Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). Bundled components:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Copyright (C) 2026 Shahar Elhadad and FreeFall contributors.

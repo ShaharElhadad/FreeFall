@@ -1,6 +1,6 @@
 """Colour tokens, fonts and light/dark switching.
 
-Token names and values mirror the "Freefall / Color" variable collection in
+Token names and values mirror the "FreeFall / Color" variable collection in
 the Figma design file (Light and Dark modes).
 """
 
@@ -106,8 +106,26 @@ def load_fonts() -> str:
     return FONT_FAMILY
 
 
+# Heebo covers Latin and Hebrew. Other scripts use the matching Windows UI font
+# first, so a line never mixes two typefaces.
+SCRIPT_FONTS = {
+    "ar": ["Segoe UI", "Tahoma"],
+    "ru": ["Segoe UI"],
+    "zh": ["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC"],
+    "ja": ["Yu Gothic UI", "Meiryo UI", "Noto Sans CJK JP"],
+    "ko": ["Malgun Gothic", "Noto Sans CJK KR"],
+}
+
+
+def families() -> list[str]:
+    from .strings import language
+
+    return SCRIPT_FONTS.get(language(), []) + [FONT_FAMILY, "Segoe UI"]
+
+
 def font(size: float, weight: QFont.Weight = QFont.Normal) -> QFont:
-    f = QFont(FONT_FAMILY)
+    f = QFont()
+    f.setFamilies(families())
     f.setPixelSize(round(size))
     f.setWeight(weight)
     f.setHintingPreference(QFont.PreferNoHinting)

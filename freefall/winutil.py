@@ -194,6 +194,29 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
         ex = (ex | WS_EX_NOACTIVATE) if enabled else (ex & ~WS_EX_NOACTIVATE)
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex)
 
+    user32.ScreenToClient.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user32.GetClassNameW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+
+    def window_at(x: int, y: int) -> tuple[int, int]:
+        """(deepest window, its top-level window) at a screen point."""
+        h = user32.WindowFromPoint(wintypes.POINT(x, y))
+        if not h:
+            return 0, 0
+        return int(h), int(user32.GetAncestor(h, 2) or h)
+
+    def class_name(hwnd: int) -> str:
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, buf, 256)
+        return buf.value
+
+    def post_mouse(hwnd: int, msg: int, x: int, y: int, wparam: int = 0) -> bool:
+        """Post a mouse message to a window at screen point (x, y), without moving the cursor."""
+        pt = wintypes.POINT(x, y)
+        user32.ScreenToClient(hwnd, ctypes.byref(pt))
+        lparam = ((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF)
+        return bool(user32.PostMessageW(hwnd, msg, wparam, lparam))
+
     def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
         r = wintypes.RECT()
         if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
@@ -263,8 +286,34 @@ else:
     def window_rect(hwnd: int):
         return None
 
+    def window_at(x: int, y: int) -> tuple[int, int]:
+        return 0, 0
+
+    def class_name(hwnd: int) -> str:
+        return ""
+
+    def post_mouse(hwnd: int, msg: int, x: int, y: int, wparam: int = 0) -> bool:
+        return False
+
     def activate(hwnd: int) -> bool:
         return False
+
+
+# Mouse messages
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x0200, 0x0201, 0x0202, 0x0203
+WM_RBUTTONDOWN, WM_RBUTTONUP = 0x0204, 0x0205
+MK_LBUTTON, MK_RBUTTON = 0x0001, 0x0002
+
+# Top-level window classes known to act on mouse messages posted to them, so the
+# agent can click there without touching the user's cursor (checked by the
+# Windows tests): Chromium browsers and Electron apps, and Qt apps.
+BACKGROUND_CLASSES = ("Chrome_WidgetWin_",)
+BACKGROUND_PREFIXES = ("Qt",)
+
+
+def accepts_background_input(root_hwnd: int) -> bool:
+    cls = class_name(root_hwnd) if root_hwnd else ""
+    return cls.startswith(BACKGROUND_CLASSES) or cls.startswith(BACKGROUND_PREFIXES)
 
 
 @contextmanager

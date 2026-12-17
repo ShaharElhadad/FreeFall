@@ -126,11 +126,42 @@ ELEMENT_TOOL_SCHEMA = {
         "action": {
             "type": "string",
             "enum": ["click", "double_click", "right_click", "invoke", "focus", "set_value",
-                     "toggle", "select", "expand", "collapse"],
+                     "toggle", "select", "expand", "collapse", "scroll_into_view"],
         },
         "value": {"type": "string", "description": "New text for set_value."},
     },
     "required": ["element", "action"],
+    "additionalProperties": False,
+}
+
+READ_PAGE_TOOL_NAME = "read_page"
+READ_PAGE_TOOL_DESCRIPTION = (
+    "Read the web page (or document) in the active window as text, straight from the "
+    "browser's accessibility tree: no screenshot, much cheaper and more exact. mode "
+    "\"interactive\" (default) lists headings and every link, button, field, checkbox and "
+    "tab with an id; \"all\" adds the page's text in reading order; \"text\" returns just the "
+    "text. Elements outside the visible area are marked (above)/(below). Use the ids with "
+    "element_action: set_value fills a field instantly, invoke presses a button or link, "
+    "click scrolls to the element first. Works in Chrome, Edge, Firefox and other browsers."
+)
+READ_PAGE_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "mode": {"type": "string", "enum": ["interactive", "all", "text"]},
+        "query": {"type": "string", "description": "Only elements whose name or value contains this text."},
+    },
+    "additionalProperties": False,
+}
+
+NAVIGATE_TOOL_NAME = "navigate"
+NAVIGATE_TOOL_DESCRIPTION = (
+    "Open a URL in the active browser tab and wait for the page to load (address bar, paste, "
+    "Enter). Faster than clicking the address bar and typing. Returns the page title and URL."
+)
+NAVIGATE_TOOL_SCHEMA = {
+    "type": "object",
+    "properties": {"url": {"type": "string", "description": "The address, e.g. https://example.com"}},
+    "required": ["url"],
     "additionalProperties": False,
 }
 
@@ -184,6 +215,8 @@ ACTION_TOOLS = {
     PASTE_TOOL_NAME: (PASTE_TOOL_DESCRIPTION, PASTE_TOOL_SCHEMA),
     UI_LIST_TOOL_NAME: (UI_LIST_TOOL_DESCRIPTION, UI_LIST_TOOL_SCHEMA),
     ELEMENT_TOOL_NAME: (ELEMENT_TOOL_DESCRIPTION, ELEMENT_TOOL_SCHEMA),
+    READ_PAGE_TOOL_NAME: (READ_PAGE_TOOL_DESCRIPTION, READ_PAGE_TOOL_SCHEMA),
+    NAVIGATE_TOOL_NAME: (NAVIGATE_TOOL_DESCRIPTION, NAVIGATE_TOOL_SCHEMA),
     TRACE_TOOL_NAME: (TRACE_TOOL_DESCRIPTION, TRACE_TOOL_SCHEMA),
     DRAW_SHAPE_TOOL_NAME: (DRAW_SHAPE_TOOL_DESCRIPTION, DRAW_SHAPE_TOOL_SCHEMA),
 }
@@ -223,6 +256,19 @@ def _hold(inp: dict) -> list[str]:
 
 def custom_tool_to_action(name: str, inp: dict) -> Action:
     """Validate a custom tool call and turn it into an Action."""
+    if name == READ_PAGE_TOOL_NAME:
+        mode = inp.get("mode") or "interactive"
+        if mode not in ("interactive", "all", "text"):
+            raise ValueError("mode must be interactive, all or text")
+        q = inp.get("query") or ""
+        if not isinstance(q, str):
+            raise ValueError("query must be a string")
+        return Action("read_page", text=q, detail=mode)
+    if name == NAVIGATE_TOOL_NAME:
+        url = inp.get("url")
+        if not isinstance(url, str) or not url.strip() or "\n" in url:
+            raise ValueError("url must be a single-line address")
+        return Action("navigate", text=url.strip())
     if name == TRACE_TOOL_NAME:
         region, file = inp.get("region"), inp.get("file")
         if (region is None) == (not file):
@@ -303,7 +349,7 @@ def custom_tool_to_action(name: str, inp: dict) -> Action:
 
 def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
     parts = [
-        f"You are Freefall, an assistant that operates the user's {os_name} computer for them "
+        f"You are FreeFall, an assistant that operates the user's {os_name} computer for them "
         "in real time. The user speaks or types a request; you look at the screen and use "
         "the computer tools to click, type, scroll and press keys until it is done. The "
         "user watches you work and can interrupt at any moment with a correction.",
@@ -328,6 +374,12 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         f"instantly. Use {UI_LIST_TOOL_NAME} with a query to find something not listed. Fall "
         "back to pixel coordinates for canvases, custom-drawn UI or missing elements.",
         f"- Use {PASTE_TOOL_NAME} instead of typing anything longer than a short phrase.",
+        f"- In a web browser, work from text: {NAVIGATE_TOOL_NAME} to open an address, "
+        f"{READ_PAGE_TOOL_NAME} to read the page (headings, links, buttons and fields with ids; "
+        "mode=\"text\" for the content), then element_action by id (set_value to fill fields, "
+        "invoke or click to press). After such steps you receive the page as text instead of a "
+        "screenshot; take a screenshot only when the look of the page matters (images, layout, "
+        "canvases) or the text is not enough.",
         "- Drawing a logo, icon or picture: first pick the app's pen / freehand tool. If the "
         f"picture is on screen or in an attached file, copy it exactly: {TRACE_TOOL_NAME} on it, "
         f"then {DRAW_SHAPE_TOOL_NAME} with the shape id and a target box with the same "
@@ -350,7 +402,7 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         "exactly what is blocking. Before you report that you are done, look at the result "
         "and make sure it matches what was asked.",
         "",
-        "Freefall's own bar and the coloured border around the screen are not in your "
+        "FreeFall's own bar and the coloured border around the screen are not in your "
         "screenshots and never block your clicks. Never minimize, move or close them.",
         "",
         "Windows specifics: the shortcut modifier is ctrl (never cmd). Key names: enter, "
@@ -473,7 +525,7 @@ class Backend(ABC):
         """The model's in-flight turn was abandoned; add the user's correction."""
 
     def add_note(self, text: str) -> None:
-        """Add a note from Freefall itself (not the user) before the next step."""
+        """Add a note from FreeFall itself (not the user) before the next step."""
         self.add_interruption(text)
 
     def add_files(self, files: list, first_index: int = 1) -> None:

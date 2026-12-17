@@ -7,6 +7,10 @@ import sys
 
 
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "mcp":  # python -m freefall mcp [--no-ui]
+        from .mcp_server import main as mcp_main
+
+        return mcp_main(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="freefall", description="Voice-controlled computer use for Windows.")
     parser.add_argument("--version", action="store_true", help="print the version and exit")
     parser.add_argument("--selftest", action="store_true",

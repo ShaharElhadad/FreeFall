@@ -1,4 +1,4 @@
-"""User settings, stored as JSON in %APPDATA%\\Freefall (or ~/.config/freefall)."""
+"""User settings, stored as JSON in %APPDATA%\\FreeFall (or ~/.config/freefall)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-APP_NAME = "Freefall"
-KEYRING_SERVICE = "Freefall"
+APP_NAME = "Freefall"  # settings folder; kept so existing settings stay
+KEYRING_SERVICE = "Freefall"  # saved API keys; kept so they stay
 
 
 def app_dir() -> Path:
@@ -36,7 +36,7 @@ DEFAULT_BLOCKED_APPS = [
 class Settings:
     # Interface
     theme: str = "light"  # "light" | "dark" | "system"
-    ui_language: str = "he"  # "he" (RTL) | "en"
+    ui_language: str = "auto"  # "auto" (the Windows language) or a code from ui.strings.LANGUAGES
     onboarded: bool = False
 
     # AI backend
@@ -66,7 +66,9 @@ class Settings:
 
     # Control & safety
     hotkey_summon: str = "ctrl+alt+space"
-    pause_on_user_input: bool = True  # a physical click or keypress pauses the agent
+    pause_on_user_input: bool = False  # a physical click or keypress pauses the agent
+    browser_text_first: bool = True  # in browsers, read pages as text instead of screenshots
+    background_pointer: bool = True  # click without moving the user's cursor, where apps allow it
     return_cursor: bool = True  # give the mouse back to the user after each agent action
     confirm_sensitive_actions: bool = True
     blocked_apps: list[str] = field(default_factory=lambda: list(DEFAULT_BLOCKED_APPS))
@@ -77,7 +79,7 @@ class Settings:
 
     check_updates: bool = True  # look for a newer version at startup
 
-    settings_version: int = 2
+    settings_version: int = 3
 
     @classmethod
     def path(cls) -> Path:
@@ -95,6 +97,10 @@ class Settings:
             if raw.get("max_steps") == 200:
                 raw["max_steps"] = 0
             raw["settings_version"] = 2
+        if raw.get("settings_version", 2) < 3:
+            # v3: the agent has its own pointer; the user's clicks no longer pause it.
+            raw["pause_on_user_input"] = False
+            raw["settings_version"] = 3
         return cls(**{k: v for k, v in raw.items() if k in known})
 
     def save(self) -> None:

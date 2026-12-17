@@ -1,5 +1,5 @@
 # PyInstaller spec: `pyinstaller packaging/freefall.spec --noconfirm`
-# Produces dist/Freefall/Freefall.exe (a windowed app; no console).
+# Produces dist/FreeFall/FreeFall.exe (a windowed app; no console).
 import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -7,7 +7,10 @@ ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 a = Analysis(
     [os.path.join(ROOT, "packaging", "launcher.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "freefall", "assets"), os.path.join("freefall", "assets"))],
+    datas=[
+        (os.path.join(ROOT, "freefall", "assets"), os.path.join("freefall", "assets")),
+        (os.path.join(ROOT, "freefall", "locales"), os.path.join("freefall", "locales")),
+    ],
     hiddenimports=[
         "freefall.agent.anthropic_backend",
         "freefall.agent.openai_backend",
@@ -16,6 +19,7 @@ a = Analysis(
         "pythoncom",
         "PySide6.QtSvg",
         "comtypes.client",
+        "freefall.mcp_server",
     ],
     excludes=["tkinter", "matplotlib", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore"],
 )
@@ -25,9 +29,20 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Freefall",
+    name="FreeFall",
     console=False,
     uac_admin=False,
     icon=os.path.join(ROOT, "packaging", "freefall.ico"),
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="Freefall")
+# The same program as a console app, for MCP clients that talk to it over stdio.
+mcp_exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="freefall-mcp",
+    console=True,
+    uac_admin=False,
+    icon=os.path.join(ROOT, "packaging", "freefall.ico"),
+)
+coll = COLLECT(exe, mcp_exe, a.binaries, a.datas, name="FreeFall")

@@ -1,4 +1,4 @@
-"""Small widgets from the Freefall design. Each paints from the active theme."""
+"""Small widgets from the FreeFall design. Each paints from the active theme."""
 
 from __future__ import annotations
 

@@ -135,7 +135,9 @@ class SettingsWindow(QWidget):
         # appearance
         self.theme = Segmented([("light", tr("theme.light")), ("dark", tr("theme.dark")), ("system", tr("theme.system"))], s.theme)
         self.theme.changed.connect(lambda v: self._set("theme", v))
-        self.ui_lang = Select([("he", "עברית"), ("en", "English")], s.ui_language, 200)
+        from .strings import language_items
+
+        self.ui_lang = Select(language_items(), s.ui_language, 220)
         self.ui_lang.currentIndexChanged.connect(lambda _i: self._set("ui_language", self.ui_lang.value()))
         section("general", tr("st.look"), [row(tr("st.theme"), self.theme), row(tr("st.ui_lang"), self.ui_lang)])
 
@@ -172,8 +174,8 @@ class SettingsWindow(QWidget):
         self.recognizer = Select([("auto", tr("rec.auto")), ("elevenlabs", tr("rec.elevenlabs")), ("openai", tr("rec.openai")),
                                   ("local", tr("rec.local")), ("off", tr("rec.off"))], s.transcriber, 220)
         self.recognizer.currentIndexChanged.connect(lambda _i: self._set("transcriber", self.recognizer.value()))
-        self.voice_lang = Segmented([("he", "עברית"), ("en", "English"), ("", tr("lang.auto"))], s.language)
-        self.voice_lang.changed.connect(lambda v: self._set("language", v))
+        self.voice_lang = Select([("", tr("lang.auto"))] + language_items(auto_label=False), s.language, 220)
+        self.voice_lang.currentIndexChanged.connect(lambda _i: self._set("language", self.voice_lang.value() or ""))
         self.listen = Toggle(s.listen_while_working)
         self.listen.toggled.connect(lambda v: self._set("listen_while_working", v))
         self.speak = Toggle(s.speak_replies)
@@ -209,6 +211,8 @@ class SettingsWindow(QWidget):
         self._load_voices()
 
         # control & safety
+        self.bg_pointer = Toggle(s.background_pointer)
+        self.bg_pointer.toggled.connect(lambda v: self._set("background_pointer", v))
         self.return_cursor = Toggle(s.return_cursor)
         self.return_cursor.toggled.connect(lambda v: self._set("return_cursor", v))
         self.pause = Toggle(s.pause_on_user_input)
@@ -231,6 +235,7 @@ class SettingsWindow(QWidget):
         section("control", tr("st.control"), [
             row(tr("ob.look.hotkey"), hotkey_view(s.hotkey_summon), tr("ob.look.hotkey_desc")),
             row(tr("ob.safe.pause"), self.pause, tr("ob.safe.pause_desc")),
+            row(tr("st.bg_pointer"), self.bg_pointer, tr("st.bg_pointer_desc")),
             row(tr("st.return_cursor"), self.return_cursor, tr("st.return_cursor_desc")),
             row(tr("ob.safe.confirm"), self.confirm, tr("ob.safe.confirm_desc")),
             row("UI Automation", self.ui_auto),
@@ -267,7 +272,7 @@ class SettingsWindow(QWidget):
         self.auto_upd = Toggle(s.check_updates)
         self.auto_upd.toggled.connect(lambda v: self._set("check_updates", v))
         section("about", tr("st.about"), [
-            row("Freefall", Label(tr("st.version", v=current_label()), 13, role="secondary")),
+            row("FreeFall", Label(tr("st.version", v=current_label()), 13, role="secondary")),
             row(tr("upd.check"), upd_btn),
             row(tr("upd.auto"), self.auto_upd),
             row(tr("upd.token"), gh_box, tr("upd.token_desc")),

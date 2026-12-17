@@ -341,3 +341,245 @@ def test_click_goes_through_our_bar_and_cursor_returns(translucent):
         bar.close()
         target.close()
         app.processEvents()
+
+
+WEB_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>FreeFall Web Test</title></head>
+<body style="font-family:sans-serif">
+<h1>Contact form</h1>
+<p>Fill in your email and press Send.</p>
+<label>Email <input id="email" type="email"></label>
+<button onclick="document.getElementById('out').textContent='Thanks, '+document.getElementById('email').value">Send</button>
+<p id="out"></p>
+<canvas id="pad" role="button" aria-label="Drawing pad" width="400" height="200" style="border:1px solid #888"></canvas>
+<p id="ink">ink 0</p>
+<script>
+let down = false, n = 0;
+const pad = document.getElementById('pad');
+pad.addEventListener('pointerdown', () => { down = true; });
+pad.addEventListener('pointermove', () => { if (down) { n++; document.getElementById('ink').textContent = 'ink ' + n; } });
+window.addEventListener('pointerup', () => { down = false; document.getElementById('ink').textContent = 'ink ' + n + ' done'; });
+</script>
+<div style="height:3000px"></div>
+<h2>Far away</h2>
+<a href="#docs" id="docs">Docs</a>
+</body></html>"""
+
+
+def _find_window(title_part: str, timeout: float = 20.0) -> int:
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        n = user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        if title_part in buf.value and user32.IsWindowVisible(hwnd):
+            found.append(int(hwnd))
+        return True
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        found.clear()
+        user32.EnumWindows(PROC(cb), 0)
+        if found:
+            return found[0]
+        time.sleep(0.3)
+    return 0
+
+
+def _browser() -> str:
+    import os
+
+    for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""),
+                 os.environ.get("LOCALAPPDATA", "")):
+        for rel in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"):
+            p = os.path.join(base, rel)
+            if base and os.path.isfile(p):
+                return p
+    return ""
+
+
+def test_read_and_fill_a_real_web_page(tmp_path):
+    """The web mode on a real browser: read the page as text, fill a field and press a
+    button by id (no mouse, no screenshot), and see the page change."""
+    import re
+    import subprocess
+    import time
+
+    from freefall.uia import make_inspector
+
+    exe = _browser()
+    if not exe:
+        pytest.skip("no Chrome or Edge on this machine")
+    page = tmp_path / "page.html"
+    page.write_text(WEB_PAGE, encoding="utf-8")
+    profile = tmp_path / "profile"
+    proc = subprocess.Popen([exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                             "--disable-features=Translate", "--new-window", page.as_uri()])
+    try:
+        hwnd = _find_window("FreeFall Web Test")
+        assert hwnd, "the browser window did not appear"
+        insp = make_inspector()
+        assert insp.available
+        text, t0 = "", time.perf_counter()
+        while time.perf_counter() - t0 < 20 and "Email" not in text:
+            text = insp.read_page(hwnd, "interactive")
+            if "Email" not in text:
+                time.sleep(0.5)
+        first_s = time.perf_counter() - t0
+        t1 = time.perf_counter()
+        text = insp.read_page(hwnd, "interactive")
+        again_s = time.perf_counter() - t1
+        print(f"\n{exe.split(chr(92))[-1]}: first read {first_s:.2f}s, next read {again_s * 1000:.0f} ms, "
+              f"via {insp.last_path}\n{text}")
+        assert "Contact form" in text and "Email" in text and "Send" in text
+
+        def find(role, name):
+            m = re.search(rf"#(\d+) {role} \"{name}", text)
+            assert m, f"{role} {name} not listed"
+            return int(m.group(1))
+
+        email, send = find("edit", "Email"), find("button", "Send")
+        assert re.search(r'link "Docs".*\(below\)', text), "the far link should be marked (below)"
+        t2 = time.perf_counter()
+        insp.act(email, "set_value", "dana@example.com")
+        insp.act(send, "invoke")
+        act_s = time.perf_counter() - t2
+        done = ""
+        for _ in range(20):
+            done = insp.read_page(hwnd, "all")
+            if "Thanks, dana@example.com" in done:
+                break
+            time.sleep(0.2)
+        print(f"fill + press: {act_s * 1000:.0f} ms")
+        assert "Thanks, dana@example.com" in done
+        title, url = insp.page_info(hwnd)
+        assert title == "FreeFall Web Test" and url.startswith("file:"), (title, url)
+        body = insp.read_page(hwnd, "text")
+        assert "Fill in your email" in body
+        docs = find("link", "Docs")
+        insp.act(docs, "scroll_into_view")
+    finally:
+        proc.kill()
+
+
+def test_agent_clicks_and_draws_in_chrome_without_the_users_cursor(tmp_path):
+    """Two mice: the agent clicks a button and draws on a canvas in a real Chrome
+    by sending messages to the window, while the user's cursor stays where it is."""
+    import ctypes
+    import re
+    import subprocess
+    import time
+
+    from freefall import winutil
+    from freefall.actions import Action
+    from freefall.executor import Executor
+    from freefall.screen import ScreenCapturer
+    from freefall.speed import get_speed
+    from freefall.uia import make_inspector
+    from freefall.winput import WindowsInputDriver
+
+    winutil.set_dpi_awareness()
+    exe = _browser()
+    if not exe:
+        pytest.skip("no Chrome or Edge on this machine")
+    page = tmp_path / "page.html"
+    page.write_text(WEB_PAGE, encoding="utf-8")
+    proc = subprocess.Popen([exe, f"--user-data-dir={tmp_path / 'profile'}", "--no-first-run",
+                             "--no-default-browser-check", "--new-window", page.as_uri()])
+    try:
+        hwnd = _find_window("FreeFall Web Test")
+        assert hwnd
+        # on top of the desktop, as a window the user is looking at would be
+        ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        insp = make_inspector()
+        text = ""
+        for _ in range(40):
+            text = insp.read_page(hwnd, "interactive")
+            if "Drawing pad" in text:
+                break
+            time.sleep(0.5)
+
+        def element(role, name):
+            m = re.search(rf"#(\d+) {role} \"{name}", text)
+            assert m, (role, name, text)
+            return insp.get(int(m.group(1)))
+
+        email, send, pad = element("edit", "Email"), element("button", "Send"), element("button", "Drawing pad")
+        insp.act(email.id, "set_value", "dana@example.com")
+
+        drv = WindowsInputDriver()
+        ex = Executor(drv, ScreenCapturer(1))
+        ex.speed = get_speed("fast")
+        ex.screenshot()
+        home = (5, 5)
+        drv.move(*home)
+        moves = []
+        stop = [False]
+
+        def watch():  # record every cursor position while the agent works
+            while not stop[0]:
+                moves.append(drv.cursor_pos())
+                time.sleep(0.002)
+
+        import threading
+
+        w = threading.Thread(target=watch)
+        w.start()
+        try:
+            r = ex.run(Action("click", *ex.geometry.to_model(*send.center)))
+            assert r.ok and ex.last_background, "Chrome should take the click in the background"
+            l, t, r_, b = pad.rect
+            to = ex.geometry.to_model
+            stroke = [to(l + 40 + i * 30, t + 50 + (i % 2) * 60) for i in range(10)]
+            r = ex.run(Action("path", strokes=[stroke], closed=[False]))
+            assert r.ok
+        finally:
+            stop[0] = True
+            w.join()
+        done = ""
+        for _ in range(20):
+            done = insp.read_page(hwnd, "all")
+            if "Thanks, dana@example.com" in done and "done" in done:
+                break
+            time.sleep(0.2)
+        ink = re.search(r"ink (\d+)", done)
+        print(f"\ncursor positions seen: {sorted(set(moves))}; page: {ink.group(0) if ink else '?'}")
+        assert set(moves) == {home}, "the user's cursor must never move"
+        assert "Thanks, dana@example.com" in done, "the background click should press Send"
+        assert ink and int(ink.group(1)) >= 5 and "done" in done, "the background stroke should draw on the canvas"
+    finally:
+        proc.kill()
+
+
+def test_mcp_server_over_stdio_like_an_agent_client():
+    """Start `python -m freefall mcp` the way Claude Code or Codex do, and use it."""
+    import asyncio
+    import os
+    from pathlib import Path
+
+    from mcp import StdioServerParameters
+    from mcp.client import Client
+
+    root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ, PYTHONPATH=root, PYTHONIOENCODING="utf-8")
+    params = StdioServerParameters(command=sys.executable, args=["-m", "freefall", "mcp"], env=env)
+
+    async def go():
+        async with Client(params, read_timeout_seconds=60) as c:
+            tools = await c.list_tools()
+            shot = await c.call_tool("screenshot", {})
+            wins = await c.call_tool("list_windows", {})
+            return tools, shot, wins
+
+    tools, shot, wins = asyncio.run(go())
+    names = {t.name for t in tools.tools}
+    print(f"\nMCP tools: {sorted(names)}")
+    assert {"screenshot", "click", "read_page", "draw_shape"} <= names
+    assert [b.type for b in shot.content] == ["text", "image"] and not shot.is_error
+    assert "Open windows" in wins.content[0].text

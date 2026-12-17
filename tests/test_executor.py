@@ -111,3 +111,34 @@ def test_return_cursor_can_be_turned_off(executor):
     executor.driver.move(100, 200)
     executor.run(Action("click", 20, 20))
     assert executor.driver.cursor_pos() != (100, 200)
+
+
+def test_background_click_leaves_the_users_cursor_alone(executor, monkeypatch):
+    """Where the app accepts window messages, the agent clicks without the real cursor."""
+    from freefall import winutil
+
+    posted = []
+    monkeypatch.setattr(winutil, "window_at", lambda x, y: (77, 70))
+    monkeypatch.setattr(winutil, "accepts_background_input", lambda root: root == 70)
+    monkeypatch.setattr(winutil, "post_mouse", lambda h, msg, x, y, w=0: posted.append((h, msg)) or True)
+    frame = executor.screenshot()
+    executor.driver.move(100, 200)
+    executor.driver.events.clear()
+    executor.run(Action("click", frame.width / 2, frame.height / 2))
+    assert [m for _, m in posted] == [winutil.WM_MOUSEMOVE, winutil.WM_LBUTTONDOWN, winutil.WM_LBUTTONUP]
+    assert executor.driver.events == [] and executor.driver.cursor_pos() == (100, 200)
+    assert executor.target_hwnd == 70 and executor.last_background
+    posted.clear()
+    executor.run(Action("path", strokes=[[(10, 10), (60, 60)]], closed=[False]))
+    assert posted[1][1] == winutil.WM_LBUTTONDOWN and posted[-1][1] == winutil.WM_LBUTTONUP
+    assert executor.driver.events == []
+
+
+def test_apps_without_background_input_use_the_real_cursor(executor, monkeypatch):
+    from freefall import winutil
+
+    monkeypatch.setattr(winutil, "window_at", lambda x, y: (5, 5))
+    monkeypatch.setattr(winutil, "accepts_background_input", lambda root: False)
+    executor.screenshot()
+    executor.run(Action("click", 20, 20))
+    assert ("button", "left", True) in executor.driver.events and not executor.last_background

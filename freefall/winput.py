@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 
 from .actions import MODIFIERS, normalize_key
 
-INJECTED_TAG = 0x46524545  # "FREE" - marks events injected by Freefall
+INJECTED_TAG = 0x46524545  # "FREE" - marks events injected by FreeFall
 
 BUTTONS = ("left", "right", "middle", "back", "forward")
 
@@ -223,7 +223,7 @@ if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI jo
             raise OSError(
                 f"SendInput injected {sent}/{len(inputs)} events (error {err}). "
                 "Windows blocks input to apps running as administrator unless "
-                "Freefall also runs as administrator."
+                "FreeFall also runs as administrator."
             )
 
     class WindowsInputDriver(InputDriver):

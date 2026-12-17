@@ -283,8 +283,9 @@ def test_settings_migration_lifts_old_step_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "app_dir", lambda: tmp_path)
     (tmp_path / "settings.json").write_text(json.dumps({"max_steps": 200, "speed": "fast"}))
     s = config.Settings.load()
-    assert s.max_steps == 0 and s.speed == "fast" and s.settings_version == 2
-    (tmp_path / "settings.json").write_text(json.dumps({"max_steps": 300, "settings_version": 2}))
+    assert s.max_steps == 0 and s.speed == "fast" and s.settings_version == 3
+    assert s.pause_on_user_input is False
+    (tmp_path / "settings.json").write_text(json.dumps({"max_steps": 300, "settings_version": 3}))
     assert config.Settings.load().max_steps == 300
 
 

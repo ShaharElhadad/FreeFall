@@ -178,6 +178,10 @@ class Action:
         if k == "paste":
             t = self.text or ""
             return f"Paste {len(t)} characters"
+        if k == "read_page":
+            return f"Read the page{' (' + self.detail + ')' if self.detail and self.detail != 'interactive' else ''}"
+        if k == "navigate":
+            return f"Open {(self.text or '')[:60]}"
         if k == "trace":
             return f"Trace shape from {self.file or 'the screen'}"
         if k == "shape":
