@@ -59,6 +59,7 @@ the OpenAI Agents SDK and plain `mcpServers` configs.
 - **Hear and transcribe.** `listen` takes what you say through the microphone; `transcribe` turns a
   recording into text. Offline with Whisper by default, no key needed.
 - **Windows and apps.** `list_windows`, `focus_window`, `open` (apps, files and URLs).
+- **Hand over to the user.** `wait_for_user` asks the user to sign in (or enter a code) and carries on by itself once they have.
 
 Every action answers with what changed, as a short line of text by default, so an agent rarely needs a
 screenshot. Full tool list: [docs/MCP.md](docs/MCP.md#tools).

@@ -126,6 +126,7 @@ connect over HTTP can use `freefall-mcp --transport streamable-http --port 8765`
 | `show_on_screen` | Show the user a speech bubble, an arrow or a circle on the screen (Windows) |
 | `zoom`, `wait` | Read small text; wait for something to load |
 | `list_windows`, `focus_window`, `open` | Find and switch windows; open apps, files and URLs |
+| `wait_for_user` | Ask the user to sign in, enter a code or choose; wait until the screen shows they are done, then carry on |
 
 Every action returns what changed: by default (`observe="auto"`) the web page as text in a browser.
 `observe="screenshot"` returns the screen instead, `"none"` nothing.

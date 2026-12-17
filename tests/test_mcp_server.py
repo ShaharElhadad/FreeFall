@@ -224,3 +224,55 @@ def test_setup_with_claude_code_cli(monkeypatch):
     r = mcp_setup.claude_code(["freefall-mcp"], run=fake_run)
     assert r.status == "added"
     assert calls[-1] == ["/bin/claude", "mcp", "add", "--scope", "user", "freefall", "--", "freefall-mcp"]
+
+
+def _two_windows(monkeypatch):
+    import freefall.mcp_server as ms
+
+    monkeypatch.setattr(ms, "_windows", lambda: [(1, "Notepad", "notepad.exe"), (7, "Chat — Claude", "claude.exe")])
+    return ms
+
+
+def test_keys_are_not_typed_into_a_window_that_changed_under_the_agent(executor, monkeypatch):
+    _two_windows(monkeypatch)
+    d = make(executor)
+    first, _ = run(d, [("screenshot", {})])  # the agent saw Notepad
+    executor.foreground = lambda: ForegroundInfo(7, "Chat — Claude", "claude.exe")  # the user's chat came up
+    before = len(executor.driver.events)
+    results, _ = run(d, [("press", {"keys": "enter"})])
+    assert results[0].is_error and "Nothing was typed" in text(results[0]) and "Notepad" in text(results[0])
+    assert len(executor.driver.events) == before  # no key reached the chat
+    results, _ = run(d, [("press", {"keys": "enter"})])
+    assert not results[0].is_error and "claude.exe" in text(results[0])  # repeated: typed where asked
+
+
+def test_keys_go_back_to_the_app_when_the_bar_has_the_focus(executor, monkeypatch):
+    ms = _two_windows(monkeypatch)
+    d = make(executor)
+    run(d, [("screenshot", {})])
+    executor.foreground = lambda: ForegroundInfo(9, "FreeFall", "freefall.exe")
+    activated = []
+
+    def activate(hwnd):
+        activated.append(hwnd)
+        executor.foreground = lambda: ForegroundInfo(1, "Notepad", "notepad.exe")
+    monkeypatch.setattr(ms.winutil, "activate", activate)
+    results, _ = run(d, [("paste", {"text": "hello"})])
+    assert not results[0].is_error and activated == [1] and "Notepad" in text(results[0])
+
+
+def test_browser_shortcuts_outside_a_browser_point_to_navigate(executor):
+    results, _ = run(make(executor), [("press", {"keys": "ctrl+l"})])
+    assert results[0].is_error and "navigate" in text(results[0])
+
+
+def test_wait_for_user_returns_when_the_user_is_done(executor, monkeypatch):
+    import freefall.mcp_server as ms
+
+    d = make(executor)
+    screens = iter(["Sign in to continue", "Sign in to continue", "Inbox  Compose"])
+    monkeypatch.setattr(d, "_screen_text", lambda: next(screens))
+    monkeypatch.setattr(ms.time, "sleep", lambda s: None)
+    results, tools = run(d, [("wait_for_user", {"message": "Sign in to Gmail", "until_text": "Compose"})])
+    assert "wait_for_user" in {t.name for t in tools.tools}
+    assert not results[0].is_error and "The user is done" in text(results[0])
