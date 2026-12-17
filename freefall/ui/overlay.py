@@ -431,6 +431,8 @@ class Overlay(QWidget):
         self.presence.set(STATE_BLOOM.get(state, "idle"), ORB_ICON.get(state, "mic"), label,
                           stop=voice or state in ("thinking", "acting", "paused", "confirming"))
         self.presence.show()
+        self.layout().activate()
+        self.adjustSize()  # the window follows the label, so everything stays centred
 
     def set_state(self, state: str, detail: str = "") -> None:
         self.state = state

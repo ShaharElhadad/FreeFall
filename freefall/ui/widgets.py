@@ -915,12 +915,13 @@ class _PresenceChip(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 3, 4, 3)
-        lay.setSpacing(6)
+        lay.setContentsMargins(10, 4, 10, 4)  # the same room on both sides, in either direction
+        lay.setSpacing(8)
         self.label = Label("", 12, QFont.Medium, "primary")
+        self.label.setAlignment(Qt.AlignCenter)
         self.stop = MiniStop()
-        lay.addWidget(self.label)
-        lay.addWidget(self.stop)
+        lay.addWidget(self.label, 0, Qt.AlignVCenter)
+        lay.addWidget(self.stop, 0, Qt.AlignVCenter)
         self.setFixedHeight(28)
         manager().changed.connect(lambda _t: self.update() if _alive(self) else None)
 
@@ -958,5 +959,9 @@ class Presence(QWidget):
         self.orb.set_state(kind, icon)
         self.label.setText(text if len(text) <= 60 else text[:59] + "…")
         self.chip.stop.setVisible(stop)
-        self.chip.adjustSize()
-        self.adjustSize()
+        # size the chip to its text now, then centre the mark and the chip on one axis
+        self.label.adjustSize()
+        self.chip.layout().activate()
+        self.chip.setFixedWidth(self.chip.sizeHint().width())
+        self.setFixedWidth(max(self.chip.width(), self.orb.width()))
+        self.layout().activate()
