@@ -83,7 +83,7 @@ class Streaming(Script):
 
 
 def test_session_runs_calls_while_model_streams(executor):
-    be = Streaming([StepResult([ToolCall("a", "computer", [Action("wait", duration=0.1)]),
+    be = Streaming([StepResult([ToolCall("a", "computer", [Action("wait", duration=0.5)]),
                                 ToolCall("b", "computer", [Action("click", 5, 5)])], ""),
                     StepResult([], "ok")])
     ev = Events()
@@ -95,8 +95,8 @@ def test_session_runs_calls_while_model_streams(executor):
     s.wait(5)
     assert ev.replies == ["ok"]
     assert s.stats[0]["pipelined"] == 2
-    # the click ran before the model "finished" the turn, not after
-    assert s.stats[0]["exec_s"] < 0.15
+    # the 0.5 s wait ran while the model was still "writing", not after it finished
+    assert s.stats[0]["exec_s"] < 0.35
 
 
 def test_interrupted_turn_reports_actions_already_done(executor):

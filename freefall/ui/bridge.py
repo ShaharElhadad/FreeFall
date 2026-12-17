@@ -21,6 +21,7 @@ class Bridge(QObject, SessionEvents):
     mic_level = Signal(float)
     mic_speaking = Signal(bool)
     heard = Signal(str)
+    heard_partial = Signal(str)  # live preview while the user speaks
     voice_error = Signal(str)
 
     hotkey = Signal()

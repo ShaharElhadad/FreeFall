@@ -72,6 +72,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "agents"; Description: "Connect FreeFall to the AI agents on this computer (Claude Code, Codex, Cursor, Claude Desktop, VS Code...)"; GroupDescription: "AI agents:"
 Name: "startup"; Description: "Start FreeFall when I sign in to Windows"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -106,5 +107,6 @@ end;
 
 [Run]
 Filename: "{app}\FreeFall.exe"; Description: "{cm:LaunchProgram,FreeFall}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\freefall-mcp.exe"; Parameters: "setup"; Flags: runhidden waituntilterminated; Tasks: agents; StatusMsg: "Connecting your AI agents..."
 ; After an in-app update (silent install), start the new version again.
 Filename: "{app}\FreeFall.exe"; Flags: nowait; Check: WizardSilent

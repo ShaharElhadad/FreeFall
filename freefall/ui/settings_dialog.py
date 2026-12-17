@@ -171,8 +171,8 @@ class SettingsWindow(QWidget):
         self._refresh_key_chip()
 
         # voice
-        self.recognizer = Select([("auto", tr("rec.auto")), ("elevenlabs", tr("rec.elevenlabs")), ("openai", tr("rec.openai")),
-                                  ("local", tr("rec.local")), ("off", tr("rec.off"))], s.transcriber, 220)
+        self.recognizer = Select([("auto", tr("rec.auto")), ("local", tr("rec.local")), ("elevenlabs", tr("rec.elevenlabs")),
+                                  ("openai", tr("rec.openai")), ("off", tr("rec.off"))], s.transcriber, 220)
         self.recognizer.currentIndexChanged.connect(lambda _i: self._set("transcriber", self.recognizer.value()))
         self.voice_lang = Select([("", tr("lang.auto"))] + language_items(auto_label=False), s.language, 220)
         self.voice_lang.currentIndexChanged.connect(lambda _i: self._set("language", self.voice_lang.value() or ""))

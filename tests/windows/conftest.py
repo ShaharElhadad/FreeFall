@@ -6,3 +6,5 @@ import sys
 # the environment): use the native Windows platform plugin.
 if sys.platform == "win32":
     os.environ["QT_QPA_PLATFORM"] = "windows"
+    # These tests may download a small speech model (the unit tests may not).
+    os.environ["HF_HUB_OFFLINE"] = "0"

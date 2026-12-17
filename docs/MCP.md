@@ -17,7 +17,31 @@ without moving your mouse.
 
 Check it: `freefall-mcp --help`.
 
-## Connect your agent
+## Connect your agents: one command
+
+```
+freefall-mcp setup
+```
+
+It finds the AI agents on this computer (Claude Code, Codex, Claude Desktop, Cursor, VS Code,
+Windsurf, Gemini CLI) and adds FreeFall to each. Your other settings stay as they are (a `.bak`
+copy is kept), and running it again changes nothing. The installer offers the same as a checkbox,
+and the tray menu has "Connect to my AI agents". Restart the agent afterwards.
+
+## Using it: as simple as saying what to do
+
+The agent does not need coordinates or ids. It reads the screen as text and acts on names:
+
+```
+read()                                   -> the page / window as text
+type_text("dana@example.com", into="Email")
+click(target="Send")                     -> returns the page after the click
+press("ctrl+s")   open("notepad")   navigate("https://example.com")   scroll()
+```
+
+Screenshots, coordinates, element ids and drawing are there when the agent needs them.
+
+## Or connect an agent by hand
 
 ### Claude Code
 
@@ -68,17 +92,27 @@ connect over HTTP can use `freefall-mcp --transport streamable-http --port 8765`
 
 | Tool | What it does |
 | --- | --- |
+| `read` | The screen as text: the web page in a browser, the window's controls elsewhere |
+| `click(target=...)`, `type_text(into=...)` | Act on a button, link or field by its visible name |
 | `screenshot` | See the screen (optionally with the window's controls and ids) |
 | `click`, `move`, `drag`, `scroll` | Pointer actions at screenshot coordinates |
 | `type_text`, `press`, `paste` | Keyboard; `paste` drops long or exact text in one step |
 | `ui_elements`, `element_action` | Controls of any app by id: fill a field instantly, press a button without the mouse |
 | `read_page`, `navigate` | Web pages as text (headings, links, buttons, fields with ids), straight from the browser |
 | `draw_shape`, `trace_shape`, `draw_path` | Draw SVG or a traced picture precisely, or freehand strokes |
+| `listen` | Hear the user through the microphone; returns what they said (stops when they pause) |
+| `transcribe` | A recording (voice message, meeting, video) to text, with speakers and timestamps on request |
 | `zoom`, `wait` | Read small text; wait for something to load |
 | `list_windows`, `focus_window`, `open` | Find and switch windows; open apps, files and URLs |
 
-Every action tool takes `observe`: `"screenshot"` returns the screen after the action, `"page"` the
-web page as text, in the same call.
+Every action returns what changed: by default (`observe="auto"`) the web page as text in a browser.
+`observe="screenshot"` returns the screen instead, `"none"` nothing.
+
+## Transcription
+
+`listen` and `transcribe` use FreeFall's speech engines, the first one available: ElevenLabs (also tells
+speakers apart and adds timestamps), OpenAI, or local Whisper. Add a key in FreeFall's settings (Voice),
+or `pip install faster-whisper` for offline transcription. Audio is never stored.
 
 ## Safety
 

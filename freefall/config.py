@@ -55,7 +55,7 @@ class Settings:
     voice_enabled: bool = True
     transcriber: str = "auto"  # "auto" | "elevenlabs" | "openai" | "local" | "off"
     transcription_model: str = "gpt-4o-transcribe"
-    local_whisper_model: str = "small"
+    local_whisper_model: str = "large-v3-turbo"  # faster-whisper model (or a Hugging Face id)
     language: str = ""  # ISO code such as "he" or "en"; empty = auto-detect
     listen_while_working: bool = True  # speak to interrupt and redirect
     speak_replies: bool = False  # read the final answer aloud
@@ -79,7 +79,7 @@ class Settings:
 
     check_updates: bool = True  # look for a newer version at startup
 
-    settings_version: int = 3
+    settings_version: int = 4
 
     @classmethod
     def path(cls) -> Path:
@@ -101,6 +101,11 @@ class Settings:
             # v3: the agent has its own pointer; the user's clicks no longer pause it.
             raw["pause_on_user_input"] = False
             raw["settings_version"] = 3
+        if raw.get("settings_version", 3) < 4:
+            # v4: local transcription by default, with the multilingual turbo model.
+            if raw.get("local_whisper_model") in (None, "small"):
+                raw["local_whisper_model"] = "large-v3-turbo"
+            raw["settings_version"] = 4
         return cls(**{k: v for k, v in raw.items() if k in known})
 
     def save(self) -> None:

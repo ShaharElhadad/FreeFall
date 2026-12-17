@@ -141,6 +141,7 @@ class Controller(QObject):
         b.update_result.connect(self._on_update_result)
         b.update_downloaded.connect(self._install_update)
         b.heard.connect(self._on_heard)
+        b.heard_partial.connect(self._on_heard_partial)
         b.voice_error.connect(lambda m: o.show_detail(m))
         b.hotkey.connect(self.toggle)
         b.escape.connect(self.session.stop)
@@ -168,6 +169,7 @@ class Controller(QObject):
         menu.addAction(QAction(tr("tray.logs"), menu, triggered=self._open_logs))
         menu.addAction(QAction(tr("tray.selftest"), menu, triggered=self.run_selftest))
         menu.addAction(QAction(tr("upd.check"), menu, triggered=lambda: self.check_updates(True)))
+        menu.addAction(QAction(tr("agents.connect"), menu, triggered=self.connect_agents))
         menu.addSeparator()
         menu.addAction(QAction(tr("tray.quit"), menu, triggered=self.quit))
         self.tray.setContextMenu(menu)
@@ -277,6 +279,29 @@ class Controller(QObject):
         self._give_focus_back()
         self.session.submit(text, files)
 
+    def _warm_up_speech(self, model: str) -> None:
+        """Load the local speech model in the background (downloading it the first time)."""
+        import threading
+
+        from . import localstt
+
+        def work():
+            try:
+                localstt.load(model, on_status=self.bridge.note_added.emit)
+            except Exception as e:
+                self.bridge.voice_error.emit(f"Speech model: {e}")
+
+        threading.Thread(target=work, name="freefall-speech-model", daemon=True).start()
+
+    def _on_heard_partial(self, text: str) -> None:
+        """Words appear in the bar while the user is still speaking."""
+        if not self.overlay.isVisible():
+            return
+        if self.session.busy:
+            self.overlay.input.setPlaceholderText(text[-120:])
+        else:
+            self.overlay.show_listening(text)
+
     def _on_heard(self, text: str) -> None:
         if not self.overlay.isVisible():
             return
@@ -322,8 +347,10 @@ class Controller(QObject):
             self.voice = VoiceListener(
                 transcriber, on_text=b.heard.emit, on_level=b.mic_level.emit,
                 on_speaking=b.mic_speaking.emit, on_error=b.voice_error.emit,
-                language=self.settings.language,
+                language=self.settings.language, on_partial=b.heard_partial.emit,
             )
+            if getattr(transcriber, "live", False):
+                self._warm_up_speech(transcriber.model)
             try:
                 self.voice.start()
             except Exception as e:
@@ -363,14 +390,9 @@ class Controller(QObject):
             self.speaker.stop()
 
     def _on_reply(self, text: str) -> None:
-        stats = [s for s in self.session.stats if not s.get("final")]
-        steps = sum(s.get("actions") or 0 for s in stats) or None
-        seconds = None
-        if self.session.task_started:
-            end = self.session.task_ended or time.perf_counter()
-            seconds = max(end - self.session.task_started, 0.0)
-        self.overlay.set_state("done")
-        self.overlay.show_reply(text, steps, seconds)
+        # A conversation, not a finished job: show the answer and stay ready for the next thing.
+        self.overlay.set_state("listening" if self.voice else "idle")
+        self.overlay.show_reply(text)
         if self.settings.speak_replies:
             self.speaker.say(text)
 
@@ -578,6 +600,20 @@ class Controller(QObject):
         QMessageBox.information(None, tr("upd.title"), tr("upd.source_done"))
         QProcess.startDetached(sys.executable, ["-m", "freefall"], repo)
         self.quit()
+
+    def connect_agents(self) -> None:
+        """Add FreeFall to the MCP settings of the AI agents installed here."""
+        from PySide6.QtWidgets import QMessageBox
+
+        from .mcp_setup import report, setup
+
+        try:
+            text = report(setup())
+        except Exception as e:
+            text = f"{type(e).__name__}: {e}"
+        box = QMessageBox(QMessageBox.Information, tr("agents.title"), tr("agents.lead") + "\n\n" + text)
+        box.setLayoutDirection(Qt.LeftToRight)
+        box.exec()
 
     def _offer_restart(self) -> None:
         from PySide6.QtWidgets import QMessageBox
