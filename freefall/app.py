@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import winutil
 from .actionlog import ActionLog
-from .agent.base import Backend, system_prompt
+from .agent.base import Backend, current_os, system_prompt
 from .config import Settings, app_dir, get_api_key
 from .executor import Executor
 from .screen import ScreenCapturer
@@ -49,6 +49,8 @@ class Controller(QObject):
         self.capturer = ScreenCapturer(settings.monitor, exclude=self._capture_hidden)
         # Our windows, left out of the agent's screenshots (only for the moment of each grab).
         self._capture_hwnds: list[int] = [int(self.glow.winId()), int(self.overlay.winId())]
+        for h in self._capture_hwnds:
+            winutil.register_own_window(h)
         self.log = ActionLog(settings.keep_action_log)
         self.executor = Executor(
             default_driver(),
@@ -102,7 +104,7 @@ class Controller(QObject):
     def _make_backend(self) -> Backend:
         s = self.settings
         prompt = system_prompt(
-            os_name="Windows",
+            os_name=current_os(),
             confirm=s.confirm_sensitive_actions,
             auto_screenshot=s.attach_screenshot_after_actions,
         )
@@ -126,6 +128,7 @@ class Controller(QObject):
         hwnd = int(widget.winId())
         if hwnd not in self._capture_hwnds:
             self._capture_hwnds.append(hwnd)
+            winutil.register_own_window(hwnd)
 
     def _connect(self) -> None:
         b, o = self.bridge, self.overlay

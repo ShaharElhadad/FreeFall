@@ -126,6 +126,99 @@ def clients(cmd: list[str]) -> list[Callable[[], Result]]:
     ]
 
 
+def status(run=subprocess.run) -> list[Result]:
+    """Which agents are on this computer and whether FreeFall is connected to each,
+    without changing anything: "already" (connected), "available" or "missing"."""
+    home, appdata = _home(), _appdata()
+    out: list[Result] = []
+    claude = shutil.which("claude")
+    if claude:
+        try:
+            got = run([claude, "mcp", "get", NAME], capture_output=True, text=True, timeout=30)
+            out.append(Result("Claude Code", "already" if got.returncode == 0 else "available"))
+        except Exception:
+            out.append(Result("Claude Code", "available"))
+    else:
+        out.append(Result("Claude Code", "missing"))
+    codex_cfg = home / ".codex" / "config.toml"
+    if (home / ".codex").is_dir() or shutil.which("codex"):
+        text = codex_cfg.read_text(encoding="utf-8") if codex_cfg.exists() else ""
+        out.append(Result("Codex", "already" if f"[mcp_servers.{NAME}]" in text else "available"))
+    else:
+        out.append(Result("Codex", "missing"))
+    for name, folder, file, key in (
+        ("Claude Desktop", appdata / "Claude", "claude_desktop_config.json", "mcpServers"),
+        ("Cursor", home / ".cursor", "mcp.json", "mcpServers"),
+        ("VS Code", appdata / "Code" / "User", "mcp.json", "servers"),
+        ("Windsurf", home / ".codeium" / "windsurf", "mcp_config.json", "mcpServers"),
+        ("Gemini CLI", home / ".gemini", "settings.json", "mcpServers"),
+    ):
+        if not folder.is_dir():
+            out.append(Result(name, "missing"))
+            continue
+        try:
+            data = json.loads((folder / file).read_text(encoding="utf-8")) if (folder / file).exists() else {}
+            connected = NAME in (data.get(key) or {})
+        except (ValueError, OSError):
+            connected = False
+        out.append(Result(name, "already" if connected else "available"))
+    return out
+
+
+def config_snippet(cmd: Optional[list[str]] = None) -> str:
+    """The JSON most MCP clients take, for connecting any agent by hand."""
+    cmd = cmd or server_command()
+    return json.dumps({"mcpServers": {NAME: {"command": cmd[0], "args": cmd[1:]}}}, indent=2)
+
+
+def _shell(args: list[str]) -> str:
+    if sys.platform == "win32":
+        return subprocess.list2cmdline(args)
+    import shlex
+
+    return shlex.join(args)
+
+
+def commands(cmd: Optional[list[str]] = None) -> dict[str, str]:
+    """One line to connect FreeFall: a command for Claude Code and Codex, and a
+    message to give any coding agent for an agent the user is building."""
+    cmd = cmd or server_command()
+    return {
+        "claude": _shell(["claude", "mcp", "add", "--scope", "user", NAME, "--", *cmd]),
+        "codex": _shell(["codex", "mcp", "add", NAME, "--", *cmd]),
+        "agent": (f"Connect the FreeFall MCP server to the AI agent in this project. "
+                  f"Run {_shell([*cmd, 'prompt'])} and follow what it prints."),
+    }
+
+
+def agent_prompt(cmd: Optional[list[str]] = None) -> str:
+    """A message to paste into Claude Code, Codex or any coding agent, so it connects
+    FreeFall to an agent the user is building in that project."""
+    cmd = cmd or server_command()
+    command, args = json.dumps(cmd[0]), json.dumps(cmd[1:])
+    return f"""Connect FreeFall to the AI agent in this project, so the agent can see and control this computer.
+
+FreeFall is a local MCP server that talks over stdio. It needs no API key: the agent does the thinking.
+Start it with:
+  command: {command}
+  args: {args}
+
+Wire it in the way that fits how the agent is built:
+- MCP client config (mcpServers JSON):
+{config_snippet(cmd)}
+- Claude Agent SDK (Python): ClaudeAgentOptions(mcp_servers={{"freefall": {{"type": "stdio", "command": {command}, "args": {args}}}}}, allowed_tools=["mcp__freefall__*"])
+- Claude Agent SDK (TypeScript): mcpServers: {{ freefall: {{ type: "stdio", command: {command}, args: {args} }} }}
+- OpenAI Agents SDK (Python): MCPServerStdio(params={{"command": {command}, "args": {args}}}), passed in mcp_servers=[...]
+- Any other framework: its MCP stdio client, with the same command and args.
+
+The agent gets tools such as screenshot, read, read_page, click, type_text, press, scroll, open, list_windows,
+focus_window and show_on_screen. Tell it in its instructions to look (screenshot or read) before it acts and
+to check the result after. The user can stop it at any moment with Esc.
+
+When it is wired, run the agent once with a small task, for example "open Notepad and type hello",
+and tell me what you changed."""
+
+
 def setup(cmd: Optional[list[str]] = None) -> list[Result]:
     cmd = cmd or server_command()
     out = []

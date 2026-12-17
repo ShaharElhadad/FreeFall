@@ -1,3 +1,4 @@
+import sys
 import pytest
 
 from freefall.actions import Action, KeyParseError, normalize_key, parse_combo
@@ -35,8 +36,8 @@ def test_coordinate_round_trip_on_offset_monitor():
     [
         ("ctrl+s", (["ctrl"], "s")),
         ("Control+Shift+Escape", (["ctrl", "shift"], "escape")),
-        ("cmd+c", (["ctrl"], "c")),
-        ("super", (["win"], None)),
+        ("cmd+c", (["cmd"], "c") if sys.platform == "darwin" else (["ctrl"], "c")),
+        ("super", (["cmd"], None) if sys.platform == "darwin" else (["win"], None)),
         ("Return", ([], "enter")),
         ("Page_Down", ([], "pagedown")),
         ("ctrl++", (["ctrl"], "+")),

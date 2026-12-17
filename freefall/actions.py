@@ -6,11 +6,15 @@ them. Coordinates on an Action are in *model* (screenshot) space.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
-# Canonical key names understood by the input drivers.
-MODIFIERS = {"ctrl", "alt", "shift", "win"}
+IS_MAC = sys.platform == "darwin"
+
+# Canonical key names understood by the input drivers. On macOS the main
+# shortcut modifier is "cmd" (and "win"/"super" mean it too).
+MODIFIERS = {"ctrl", "alt", "shift", "win", "cmd"} if IS_MAC else {"ctrl", "alt", "shift", "win"}
 
 _ALIASES = {
     # modifiers
@@ -46,6 +50,10 @@ _ALIASES = {
     "volumemute": "volume_mute", "audiomute": "volume_mute", "xf86audiomute": "volume_mute",
     "mediaplaypause": "play_pause", "audioplay": "play_pause", "xf86audioplay": "play_pause",
 }
+
+if IS_MAC:
+    _ALIASES.update({"cmd": "cmd", "command": "cmd", "super": "cmd", "windows": "cmd", "meta": "cmd",
+                     "lwin": "cmd", "rwin": "cmd", "start": "cmd", "win": "cmd"})
 
 NAMED_KEYS = {
     "enter", "escape", "tab", "backspace", "delete", "insert", "space",

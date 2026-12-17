@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>FreeFall test form</title>
+<style>body{font:16px system-ui;margin:40px;max-width:520px}label{display:block;margin:14px 0 4px}input,textarea{width:100%;font:inherit;padding:8px}button{margin-top:14px;font:inherit;padding:8px 18px}#status{margin-top:18px;font-weight:600}</style>
+</head>
+<body>
+<h1>Contact</h1>
+<p>A fixed page for measuring FreeFall: fill the form and send it.</p>
+<label for="name">Name</label><input id="name" autocomplete="off">
+<label for="message">Message</label><textarea id="message" rows="3"></textarea>
+<button id="send">Send</button>
+<p id="status" role="status">Not sent yet</p>
+<script>
+document.getElementById("send").onclick = () => {
+  const n = document.getElementById("name").value, m = document.getElementById("message").value;
+  document.getElementById("status").textContent = n && m ? `Sent: ${n} - ${m}` : "Fill in both fields";
+};
+</script>
+</body>
+</html>

@@ -403,6 +403,23 @@ def custom_tool_to_action(name: str, inp: dict) -> Action:
     raise ValueError(f"unknown tool {name}")
 
 
+def current_os() -> str:
+    import sys
+
+    return {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
+
+
+def os_keys(os_name: str) -> str:
+    keys = ("Key names: enter, escape, tab, backspace, delete, up, down, left, right, pageup, "
+            "pagedown, home, end, f1..f12. Coordinates are pixels in the latest full screenshot.")
+    if os_name == "macOS":
+        return ("macOS specifics: the shortcut modifier is cmd (cmd+c, cmd+v, cmd+tab, cmd+space for "
+                "Spotlight); ctrl and alt (option) are separate keys. " + keys)
+    if os_name == "Windows":
+        return "Windows specifics: the shortcut modifier is ctrl (never cmd); win opens the Start menu. " + keys
+    return "Linux specifics: the shortcut modifier is ctrl. " + keys
+
+
 def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
     parts = [
         f"You are FreeFall, an assistant that operates the user's {os_name} computer for them "
@@ -411,8 +428,8 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         "user watches you work and can interrupt at any moment with a correction.",
         "",
         "Work fast:",
-        "- Prefer keyboard shortcuts and direct routes over long click paths: the Start "
-        "menu search (press win, type the app name, press enter), the address bar "
+        "- Prefer keyboard shortcuts and direct routes over long click paths: the app "
+        "launcher (Windows: press win, type the app name, press enter; macOS: cmd+space), the address bar "
         "(ctrl+l), ctrl+f to find on a page, alt+tab, win+d, and so on.",
         "- Batch several actions in one turn when you can predict their outcome (for "
         "example click a field, type, press enter).",
@@ -464,9 +481,7 @@ def system_prompt(*, os_name: str, confirm: bool, auto_screenshot: bool) -> str:
         "FreeFall's own bar and the coloured border around the screen are not in your "
         "screenshots and never block your clicks. Never minimize, move or close them.",
         "",
-        "Windows specifics: the shortcut modifier is ctrl (never cmd). Key names: enter, "
-        "escape, tab, backspace, delete, up, down, left, right, pageup, pagedown, home, "
-        "end, f1..f12, win. Coordinates are pixels in the latest full screenshot.",
+        os_keys(os_name),
         "",
         "Interruptions: messages that arrive while you are working are live corrections "
         "from the user. Follow the newest instruction; abandon the old plan if it "

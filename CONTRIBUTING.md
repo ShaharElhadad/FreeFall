@@ -1,6 +1,8 @@
 # Contributing to FreeFall
 
 Thank you for helping. Bug reports, ideas, translations and code are all welcome.
+Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately
+as described in [SECURITY.md](SECURITY.md).
 
 ## Before you start
 

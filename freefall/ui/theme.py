@@ -51,36 +51,42 @@ class Theme:
         return self.name == "dark"
 
 
+# The colours of the "ff" logo: ink, white and lime.
+INK, PAPER, LIME, LIME_DEEP = "#121214", "#FFFFFF", "#C6F432", "#9CC417"
+
 LIGHT = Theme(
     name="light",
-    bg_capsule=_c("#FFFFFF", 0.94), bg_card=_c("#FFFFFF", 0.97), bg_group=_c("#E8F0FE", 0.75),
-    bg_row=_c("#FFFFFF"), bg_control=_c("#0F1B3D", 0.06), bg_fab=_c("#FFFFFF", 0.96),
-    bg_track=_c("#E8F0FE"), bg_secondary_button=_c("#FFFFFF"),
-    text_primary=_c("#0F1B3D"), text_secondary=_c("#6F7890"), text_muted=_c("#98A1B5"),
-    icon_primary=_c("#0F1B3D"), icon_muted=_c("#A3ABBD"), hairline=_c("#E3E8F2"),
-    brand=_c("#2F6FEB"), on_brand=_c("#FFFFFF"),
+    bg_capsule=_c(PAPER, 0.94), bg_card=_c(PAPER, 0.97), bg_group=_c("#F1F2EC", 0.9),
+    bg_row=_c(PAPER), bg_control=_c(INK, 0.06), bg_fab=_c(PAPER, 0.96),
+    bg_track=_c("#ECEDE6"), bg_secondary_button=_c(PAPER),
+    text_primary=_c(INK), text_secondary=_c("#6C6D72"), text_muted=_c("#9C9DA2"),
+    icon_primary=_c(INK), icon_muted=_c("#A6A7AB"), hairline=_c("#E5E6E0"),
+    brand=_c(INK), on_brand=_c(PAPER),
     attention=_c("#F28A1E"), success=_c("#1F9D66"), error=_c("#E5484D"),
 )
 DARK = Theme(
     name="dark",
-    bg_capsule=_c("#121722", 0.94), bg_card=_c("#161C28", 0.97), bg_group=_c("#FFFFFF", 0.06),
-    bg_row=_c("#FFFFFF", 0.07), bg_control=_c("#FFFFFF", 0.12), bg_fab=_c("#121722", 0.94),
-    bg_track=_c("#22304D"), bg_secondary_button=_c("#FFFFFF", 0.08),
-    text_primary=_c("#F2F4F8"), text_secondary=_c("#9AA3B8"), text_muted=_c("#6B7489"),
-    icon_primary=_c("#F2F4F8"), icon_muted=_c("#5C6479"), hairline=_c("#FFFFFF", 0.10),
-    brand=_c("#4C84F0"), on_brand=_c("#FFFFFF"),
+    bg_capsule=_c("#151517", 0.94), bg_card=_c("#18181B", 0.97), bg_group=_c(PAPER, 0.06),
+    bg_row=_c(PAPER, 0.07), bg_control=_c(PAPER, 0.12), bg_fab=_c("#151517", 0.94),
+    bg_track=_c("#2A2B2E"), bg_secondary_button=_c(PAPER, 0.08),
+    text_primary=_c("#F4F4F1"), text_secondary=_c("#A2A3A8"), text_muted=_c("#6E6F74"),
+    icon_primary=_c("#F4F4F1"), icon_muted=_c("#616267"), hairline=_c(PAPER, 0.10),
+    brand=_c(LIME), on_brand=_c(INK),
     attention=_c("#F59A3A"), success=_c("#2BB07A"), error=_c("#F0616A"),
 )
 
 # Status "blooms": the colour *is* the meaning, identical in both themes.
+# FreeFall at work is the logo's lime.
 BLOOMS: dict[str, tuple[str, str]] = {
-    "idle": ("#5A6274", "#2A3040"),
-    "ai": ("#9EC0FF", "#2F6FEB"),
+    "idle": ("#5A5B60", "#26272B"),
+    "ai": ("#E2FB8C", LIME_DEEP),
     "attention": ("#FFD3A8", "#F28A1E"),
-    "good": ("#C9F0A8", "#1F9D66"),
+    "good": ("#BDEBC9", "#1F9D66"),
     "conflict": ("#FFC9D3", "#E5484D"),
-    "calm": ("#D6E6FF", "#5B93F5"),
+    "calm": ("#E4E6DA", "#8A8D7E"),
 }
+# Icons on a light bloom are drawn in ink, the rest in white.
+ON_BLOOM = {"ai": INK}
 
 # Which bloom (and glow colour) each session state uses.
 STATE_BLOOM = {
@@ -88,7 +94,7 @@ STATE_BLOOM = {
     "confirming": "attention", "paused": "calm", "done": "good", "error": "conflict",
 }
 
-VOICE_GRADIENT = ("#5B93F5", "#2F6FEB")
+VOICE_GRADIENT = (LIME, LIME_DEEP)
 
 
 def css(c: QColor) -> str:

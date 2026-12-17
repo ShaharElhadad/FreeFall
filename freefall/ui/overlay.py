@@ -181,7 +181,7 @@ class Overlay(QWidget):
         t = current()
         self.input.setStyleSheet(
             f"QLineEdit {{ background:transparent; border:none; color:{css(t.text_primary)};"
-            f" selection-background-color:{css(t.brand)}; padding:0; }}")
+            f" selection-background-color:{css(t.brand)}; selection-color:{css(t.on_brand)}; padding:0; }}")
         pal = self.input.palette()
         from PySide6.QtGui import QPalette
 
@@ -431,6 +431,8 @@ class Overlay(QWidget):
         self.presence.set(STATE_BLOOM.get(state, "idle"), ORB_ICON.get(state, "mic"), label,
                           stop=voice or state in ("thinking", "acting", "paused", "confirming"))
         self.presence.show()
+        self.layout().activate()
+        self.adjustSize()  # the window follows the label, so everything stays centred
 
     def set_state(self, state: str, detail: str = "") -> None:
         self.state = state

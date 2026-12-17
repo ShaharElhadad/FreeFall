@@ -39,9 +39,11 @@ def test_font_and_direction(app):
 
 
 def test_theme_tokens_match_figma():
-    assert theme.LIGHT.brand.name() == "#2f6feb"
-    assert theme.DARK.bg_capsule.name() == "#121722"
-    assert theme.BLOOMS["idle"] == ("#5A6274", "#2A3040")  # the dark idle circle the user picked
+    # the colours of the "ff" logo: ink, white and lime
+    assert theme.LIGHT.brand.name() == "#121214" and theme.LIGHT.on_brand.name() == "#ffffff"
+    assert theme.DARK.brand.name() == "#c6f432" and theme.DARK.on_brand.name() == "#121214"
+    assert theme.BLOOMS["ai"][1] == theme.LIME_DEEP and theme.VOICE_GRADIENT[0] == theme.LIME
+    assert theme.BLOOMS["idle"][1] == "#26272B"  # the dark idle circle
 
 
 def test_bar_states_render(app, mode):

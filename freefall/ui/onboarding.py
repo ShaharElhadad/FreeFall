@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QLayout,
     QHBoxLayout,
+    QApplication,
     QInputDialog,
     QLabel,
     QStackedWidget,
@@ -17,9 +18,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import mcp_setup
 from ..config import Settings, get_api_key, set_api_key
 from .strings import direction, tr
-from .theme import current, font, manager
+from .theme import css, current, font, manager
 from .widgets import (
     Chip,
     Headline,
@@ -42,6 +44,12 @@ from .widgets import (
 )
 
 STEPS = 5
+
+
+def _opaque(c: QColor) -> QColor:
+    c = QColor(c)
+    c.setAlpha(255)
+    return c
 
 
 class AppIcon(QWidget):
@@ -144,6 +152,7 @@ class Onboarding(QWidget):
         outer.setSizeConstraint(QLayout.SetFixedSize)
         outer.setContentsMargins(30, 20, 30, 40)
         self.panel = Surface("card", 28)
+        self.panel.color = lambda: _opaque(current().bg_card)  # nothing behind shows through
         self.panel.setFixedWidth(520)
         soft_shadow(self.panel, 48, 18, 48)
         outer.addWidget(self.panel)
@@ -206,22 +215,68 @@ class Onboarding(QWidget):
         v.addStretch(1)
         self.stack.addWidget(w)
 
-        # 2 · AI provider + key
-        w, v = self._page("", tr("ob.ai.title"))
+        # 2 · connect FreeFall to an agent: one line to copy, no key needed
+        w, v = self._page("", tr("ob.agents.title"))
+        v.setSpacing(14)
+        v.addWidget(Label(tr("ob.agents.lead"), 14, role="secondary", wrap=True))
+        self.connect_lines = mcp_setup.commands()
+        self.connect_target = Segmented([("claude", "Claude Code"), ("codex", "Codex"),
+                                         ("agent", tr("ob.agents.yours"))], "claude")
+        self.connect_target.changed.connect(self._connect_target_changed)
+        v.addWidget(self.connect_target, 0, Qt.AlignLeading)
+        box = Surface("group", 20)
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(14, 12, 14, 14)
+        bl.setSpacing(10)
+        self.connect_hint = Label("", 12, role="secondary", wrap=True)
+        bl.addWidget(self.connect_hint)
+        self.connect_line = QLabel()
+        self.connect_line.setWordWrap(True)
+        self.connect_line.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.connect_line.setLayoutDirection(Qt.LeftToRight)
+        self.connect_line.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.connect_line.setFont(QFont("Consolas", 10))
+
+        def style_line():
+            t = current()
+            self.connect_line.setStyleSheet(
+                f"QLabel {{ color:{css(t.text_primary)}; background:{css(t.bg_row)};"
+                f" border:1px solid {css(t.hairline)}; border-radius:12px; padding:10px 12px; }}")
+
+        themed(self.connect_line, style_line)
+        bl.addWidget(self.connect_line)
+        self.copy_btn = PillButton(tr("ob.agents.copy"), True, 40)
+        self.copy_btn.setFont(font(14, QFont.DemiBold))
+        self.copy_btn.clicked.connect(lambda: self._copy(self.copy_btn, self.connect_line.text()))
+        bl.addWidget(self.copy_btn)
+        v.addWidget(box)
+        self._connect_target_changed("claude")
+
+        # FreeFall's own agent (talk to it with the hotkey): optional, with the user's key
+        self.builtin_toggle = Toggle(bool(get_api_key(s.provider)))
+        v.addWidget(group([row(tr("ob.agents.builtin"), self.builtin_toggle, tr("ob.agents.builtin_desc"))]))
+        self.builtin_box = QWidget()
+        bl = QVBoxLayout(self.builtin_box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(8)
         self.provider = Segmented([("anthropic", "Claude"), ("openai", "OpenAI")], s.provider)
         self.provider.changed.connect(self._provider_changed)
         self.provider_sub = Label("", 12, role="secondary")
-        v.addWidget(group([row(tr("st.provider"), self.provider, "")]))
-        v.addWidget(self.provider_sub)
-        v.addWidget(Label(tr("ob.ai.key"), 14, QFont.Medium))
+        prov = QHBoxLayout()
+        prov.addWidget(self.provider)
+        prov.addWidget(self.provider_sub, 1)
+        bl.addLayout(prov)
         key_row = QHBoxLayout()
         self.key_field = LineField("sk-ant-…", password=True)
         self.key_field.setLayoutDirection(Qt.LeftToRight)
         key_row.addWidget(self.key_field, 1)
         self.key_saved = Chip(tr("ob.ai.key_saved"), "success")
         key_row.addWidget(self.key_saved)
-        v.addLayout(key_row)
-        v.addWidget(Label(tr("ob.ai.key_help"), 12, role="secondary", wrap=True))
+        bl.addLayout(key_row)
+        bl.addWidget(Label(tr("ob.ai.key_help"), 11, role="secondary", wrap=True))
+        v.addWidget(self.builtin_box)
+        self.builtin_box.setVisible(self.builtin_toggle.isChecked())
+        self.builtin_toggle.toggled.connect(self._builtin_toggled)
         v.addStretch(1)
         self._provider_changed(s.provider)
         self.stack.addWidget(w)
@@ -328,6 +383,26 @@ class Onboarding(QWidget):
 
     # ------------------------------------------------------------ actions
 
+    def _connect_target_changed(self, key: str):
+        self.connect_line.setText(self.connect_lines[key])
+        self.connect_hint.setText(tr("ob.agents.hint_" + key))
+        # a wrapped label only knows its height once it has its width
+        w = self.connect_line.width() or 400
+        self.connect_line.setMinimumHeight(self.connect_line.heightForWidth(w))
+        self.adjustSize()
+        self.update()
+
+    def _copy(self, button: PillButton, text: str):
+        QApplication.clipboard().setText(text)
+        label = button.text()
+        button.setText(tr("ob.agents.copied"))
+        QTimer.singleShot(1800, lambda: button.setText(label) if button.text() == tr("ob.agents.copied") else None)
+
+    def _builtin_toggled(self, on: bool):
+        self.builtin_box.setVisible(on)
+        self.adjustSize()
+        self.update()
+
     def _provider_changed(self, key: str):
         self.key_field.setPlaceholderText("sk-ant-…" if key == "anthropic" else "sk-…")
         model = self.s.anthropic_model if key == "anthropic" else self.s.openai_model
@@ -369,7 +444,7 @@ class Onboarding(QWidget):
         self.update()  # repaint the whole translucent window, not just the changed widgets
 
     def _next(self):
-        if self.index == 1:
+        if self.index == 1 and self.builtin_toggle.isChecked():
             key = self.key_field.text().strip()
             if key:
                 try:

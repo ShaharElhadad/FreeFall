@@ -125,6 +125,20 @@ class RecordingDriver(InputDriver):
 def default_driver() -> InputDriver:
     if sys.platform == "win32":
         return WindowsInputDriver()
+    if sys.platform == "darwin":
+        try:
+            from .mac.input import MacInputDriver
+
+            return MacInputDriver()
+        except ImportError:
+            pass
+    if sys.platform.startswith("linux"):
+        try:
+            from .linux.input import LinuxInputDriver
+
+            return LinuxInputDriver()
+        except Exception:  # no X server, python-xlib missing, or no XTEST
+            pass
     return RecordingDriver()
 
 

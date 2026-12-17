@@ -1,12 +1,12 @@
 # FreeFall as an MCP server
 
-FreeFall gives any AI agent eyes and hands on a Windows computer: screenshots, clicks and typing,
+FreeFall gives any AI agent eyes and hands on a Windows, macOS or Linux computer: screenshots, clicks and typing,
 the accessibility tree of apps and web pages, and precise drawing. Your agent's own model does the
 thinking; **FreeFall needs no model and no API key** in this mode.
 
-While an agent works, the screen border glows and the agent's pointer is drawn. **Esc stops it at
-once.** Where an app allows it (Chrome, Edge, Electron apps, Qt apps), the agent clicks and draws
-without moving your mouse.
+**Esc stops the agent at once**, on every system. On Windows the screen border also glows and the
+agent's pointer is drawn while it works, and where an app allows it (Chrome, Edge, Electron apps, Qt
+apps) the agent clicks and draws without moving your mouse.
 
 ## Install
 
@@ -14,6 +14,14 @@ without moving your mouse.
   [latest release](https://github.com/ShaharElhadad/FreeFall/releases/latest). It puts
   `freefall-mcp` on your PATH (open a new terminal afterwards).
 - **From source:** `pip install -e .` in a clone, which also installs `freefall-mcp`.
+- **Linux (X11, early version):** `pip install -e .` in a clone, plus `xclip` for the clipboard
+  (`sudo apt install xclip`). Use an X11 session ("GNOME on Xorg" or your desktop's X11 option at the
+  login screen): on Wayland FreeFall only reaches X11 apps. Apps are read through AT-SPI, the desktop's
+  accessibility bus, which GTK, Qt, Firefox and LibreOffice support; start Chrome after FreeFall has run
+  once (or with `--force-renderer-accessibility`) so it exposes its pages.
+  `freefall-mcp --check` says whether everything is reachable.
+- **macOS (early version):** `pip install -e .` in a clone, then allow Accessibility and Screen Recording
+  for your terminal or agent in System Settings, Privacy & Security.
 
 Check it: `freefall-mcp --help`.
 
@@ -27,6 +35,19 @@ It finds the AI agents on this computer (Claude Code, Codex, Claude Desktop, Cur
 Windsurf, Gemini CLI) and adds FreeFall to each. Your other settings stay as they are (a `.bak`
 copy is kept), and running it again changes nothing. The installer offers the same as a checkbox,
 and the tray menu has "Connect to my AI agents". Restart the agent afterwards.
+
+## An agent you are building
+
+Send this one line to Claude Code, Codex or any coding agent, inside your agent's project:
+
+```
+Connect the FreeFall MCP server to the AI agent in this project. Run freefall-mcp prompt and follow what it prints.
+```
+
+`freefall-mcp prompt` prints exact instructions for the coding agent: the command that starts the
+server on this computer, and how to wire it with an `mcpServers` config, the Claude Agent SDK
+(Python and TypeScript), the OpenAI Agents SDK or any other MCP stdio client. The FreeFall app
+shows the same line, with the full path filled in, in its first-run setup.
 
 ## Using it: as simple as saying what to do
 
@@ -102,6 +123,7 @@ connect over HTTP can use `freefall-mcp --transport streamable-http --port 8765`
 | `draw_shape`, `trace_shape`, `draw_path` | Draw SVG or a traced picture precisely, or freehand strokes |
 | `listen` | Hear the user through the microphone; returns what they said (stops when they pause) |
 | `transcribe` | A recording (voice message, meeting, video) to text, with speakers and timestamps on request |
+| `show_on_screen` | Show the user a speech bubble, an arrow or a circle on the screen (Windows) |
 | `zoom`, `wait` | Read small text; wait for something to load |
 | `list_windows`, `focus_window`, `open` | Find and switch windows; open apps, files and URLs |
 
@@ -110,9 +132,9 @@ Every action returns what changed: by default (`observe="auto"`) the web page as
 
 ## Transcription
 
-`listen` and `transcribe` use FreeFall's speech engines, the first one available: ElevenLabs (also tells
-speakers apart and adds timestamps), OpenAI, or local Whisper. Add a key in FreeFall's settings (Voice),
-or `pip install faster-whisper` for offline transcription. Audio is never stored.
+`listen` and `transcribe` work offline with local Whisper (faster-whisper, installed with FreeFall), no key
+needed. With an ElevenLabs or OpenAI key in FreeFall's settings (Voice) they use that service instead
+(ElevenLabs also tells speakers apart and adds timestamps). Audio is never stored.
 
 ## Safety
 

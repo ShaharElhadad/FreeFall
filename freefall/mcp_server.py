@@ -8,6 +8,7 @@ not take over the user's mouse where the app allows it.
     freefall-mcp                 # stdio (what MCP clients launch)
     freefall-mcp --no-ui         # without the on-screen border and pointer
     freefall-mcp setup           # connect FreeFall to the AI agents on this computer
+    freefall-mcp prompt          # a message for a coding agent, to connect an agent you build
 
 While an agent works, the screen border glows and its pointer is drawn; a
 physical Esc stops it at once, and the next calls report that the user
@@ -185,7 +186,7 @@ class Desktop:
             if page:
                 return [f"Active window: {fg.describe()}.\n{page}"]
         if self.ex.ui_available:
-            listing = self.ex.ui_snapshot(limit=150)
+            listing = self.ex.ui_snapshot(limit=150, include_text=True)  # the controls and what the window says
             if listing:
                 return [listing]
         return [f"Active window: {fg.describe()}. No text view is available here; use screenshot."]
@@ -367,7 +368,8 @@ def build_server(desktop: Desktop):
         repeat: Annotated[int, Field(ge=1, le=100)] = 1,
         observe: Observe = "auto",
     ) -> list:
-        """Press keys. The modifier is ctrl (not cmd); win opens the Start menu."""
+        """Press keys. Windows: the modifier is ctrl and win opens the Start menu. macOS: the
+        modifier is cmd (cmd+space opens Spotlight)."""
         return await call("press", lambda: d.act(Action("key", combo=keys, repeat=repeat), observe))
 
     @server.tool()
@@ -552,12 +554,10 @@ def build_server(desktop: Desktop):
                                                  "\"C:\\\\data\\\\report.xlsx\", \"https://example.com\"")],
         observe: Observe = "screenshot",
     ) -> list:
-        """Open an app, a file or a URL with Windows (like the Run dialog)."""
+        """Open an app, a file or a URL (like the Run dialog on Windows, `open` on macOS, xdg-open on Linux)."""
         def run():
-            if sys.platform != "win32":
-                raise ToolFailure("open works on Windows only")
             try:
-                os.startfile(target)  # type: ignore[attr-defined]
+                open_anything(target)
             except OSError as e:
                 raise ToolFailure(f"Could not open {target!r}: {e}") from None
             time.sleep(1.2)
@@ -611,8 +611,41 @@ def _mods(text: str) -> list[str]:
     return mods + ([key] if key else [])
 
 
+def open_anything(target: str) -> None:
+    """Open an app, a file or a URL the way the desktop would."""
+    import shutil
+    import subprocess
+
+    if sys.platform == "win32":
+        os.startfile(target)  # type: ignore[attr-defined]
+        return
+    quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if sys.platform == "darwin":
+        looks_like_path = "://" in target or os.path.exists(os.path.expanduser(target))
+        subprocess.Popen(["open", os.path.expanduser(target)] if looks_like_path else ["open", "-a", target], **quiet)
+        return
+    if "://" in target or os.path.exists(os.path.expanduser(target)):
+        subprocess.Popen(["xdg-open", os.path.expanduser(target)], **quiet)
+        return
+    # an app: its command, or its .desktop entry (gtk-launch knows the names in the app menu)
+    program = shutil.which(target) or shutil.which(target.lower().replace(" ", "-"))
+    if program:
+        subprocess.Popen([program], **quiet)
+    elif shutil.which("gtk-launch"):
+        subprocess.Popen(["gtk-launch", target.lower().replace(" ", "-")], **quiet)
+    else:
+        raise OSError("no such app; give a program name, a file path or a URL")
+
+
 def _windows() -> list[tuple[int, str, str]]:
     """Visible top-level windows with a title, front to back: (hwnd, title, process)."""
+    if sys.platform.startswith("linux"):
+        try:
+            from .linux.system import windows
+
+            return [w for w in windows() if w[1]]
+        except Exception:
+            return []
     if sys.platform != "win32":
         return []
     import ctypes
@@ -651,6 +684,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         from .mcp_setup import main as setup_main
 
         return setup_main(argv[1:])
+    if argv[:1] == ["prompt"]:  # freefall-mcp prompt: what to tell a coding agent
+        from .mcp_setup import agent_prompt
+
+        print(agent_prompt())
+        return 0
     parser = argparse.ArgumentParser(prog="freefall-mcp", description=__doc__.split("\n\n")[0])
     parser.add_argument("--no-ui", action="store_true", help="no on-screen border or agent pointer")
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
@@ -659,6 +697,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.check:
         from . import localstt
+
+        if sys.platform.startswith("linux"):
+            from .linux.x11 import session_problem
+
+            problem = session_problem()
+            print(f"desktop: {'ok (X11)' if not problem else problem}")
+            if not problem:
+                from .linux.atspi import available
+
+                why = available()
+                print(f"reading apps (AT-SPI): {'ok' if not why else why}")
 
         ok = localstt.available()
         if ok:
@@ -724,6 +773,8 @@ class _Ui:
         dpr = screen.devicePixelRatio() or 1.0
         self.glow.cover(screen, Rect(int(g.x() * dpr), int(g.y() * dpr), int(g.width() * dpr), int(g.height() * dpr)))
         self.hwnds = [int(self.glow.winId())]
+        for h in self.hwnds:
+            winutil.register_own_window(h)
         self._hide = QTimer()
         self._hide.setSingleShot(True)
         self._hide.timeout.connect(lambda: self.glow.set_state("idle"))
