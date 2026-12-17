@@ -42,7 +42,10 @@ BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
             "arc.exe", "iexplore.exe", "chromium.exe", "thorium.exe", "librewolf.exe", "waterfox.exe",
             # macOS executables
             "safari", "google chrome", "firefox", "microsoft edge", "arc", "brave browser", "opera", "vivaldi",
-            "chromium", "zen"}
+            "chromium", "zen",
+            # Linux executables
+            "firefox-bin", "firefox-esr", "chrome", "google-chrome", "google-chrome-stable", "chromium-browser",
+            "brave", "brave-browser", "microsoft-edge", "msedge", "vivaldi-bin", "opera", "librewolf"}
 
 
 def is_browser(process: str) -> bool:
@@ -165,7 +168,19 @@ def make_inspector() -> Inspector:
         except Exception as e:
             last_error = f"{type(e).__name__}: {e}"
             return Inspector()
-    last_error = "UI Automation is only available on Windows and macOS"
+    if sys.platform.startswith("linux"):
+        try:
+            from .linux.atspi import LinuxInspector, available
+
+            problem = available()
+            if problem:
+                last_error = f"AT-SPI: {problem}"
+                return Inspector()
+            return LinuxInspector()
+        except Exception as e:
+            last_error = f"{type(e).__name__}: {e}"
+            return Inspector()
+    last_error = "Accessibility is only available on Windows, macOS and Linux"
     return Inspector()
 
 

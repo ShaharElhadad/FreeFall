@@ -132,6 +132,13 @@ def default_driver() -> InputDriver:
             return MacInputDriver()
         except ImportError:
             pass
+    if sys.platform.startswith("linux"):
+        try:
+            from .linux.input import LinuxInputDriver
+
+            return LinuxInputDriver()
+        except Exception:  # no X server, python-xlib missing, or no XTEST
+            pass
     return RecordingDriver()
 
 

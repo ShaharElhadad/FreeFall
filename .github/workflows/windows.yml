@@ -105,7 +105,42 @@ jobs:
       - name: Unit tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q --ignore=tests/windows --ignore=tests/mac
+        run: python -m pytest -q --ignore=tests/windows --ignore=tests/mac --ignore=tests/linux
 
       - name: macOS tests (Quartz input, screenshots, Accessibility, MCP)
         run: python -m pytest -q -rs -s tests/mac
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox at-spi2-core dbus-x11 xdotool xclip \
+            libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libportaudio2
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          HF_HUB_OFFLINE: "1"
+        run: python -m pytest -q --ignore=tests/windows --ignore=tests/mac --ignore=tests/linux
+
+      - name: Linux tests (X11 input, Esc, AT-SPI, screenshots, MCP)
+        run: |
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1600x900x24 &
+          sleep 1
+          eval "$(dbus-launch --sh-syntax)"
+          openbox &
+          /usr/libexec/at-spi-bus-launcher --launch-immediately &
+          sleep 2
+          python -m pytest -q -rs -s tests/linux

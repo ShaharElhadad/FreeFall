@@ -241,6 +241,7 @@ if IS_WINDOWS:  # pragma: no cover - Windows only
 
 else:
     IS_MAC = sys.platform == "darwin"
+    IS_LINUX = sys.platform.startswith("linux")
 
     def set_dpi_awareness() -> None:
         pass
@@ -251,6 +252,13 @@ else:
                 from .mac.system import foreground as mac_foreground
 
                 return mac_foreground()
+            except Exception:
+                pass
+        if IS_LINUX:
+            try:
+                from .linux.system import foreground as linux_foreground
+
+                return linux_foreground()
             except Exception:
                 pass
         return ForegroundInfo(0, "", "")
@@ -266,17 +274,27 @@ else:
         return 0
 
     def is_visible(hwnd: int) -> bool:
-        if not IS_MAC or not hwnd:
+        if not hwnd:
+            return False
+        if IS_LINUX:
+            from .linux.system import is_registered
+
+            return is_registered(hwnd)
+        if not IS_MAC:
             return False
         from .mac.system import _REGISTERED
 
         return int(hwnd) in _REGISTERED
 
     def dwm_flush() -> None:
-        if IS_MAC:
-            time.sleep(0.02)  # let the window server apply the change
+        if IS_MAC or IS_LINUX:
+            time.sleep(0.02)  # let the window server (or compositor) apply the change
 
     def cloak(hwnd: int, on: bool) -> bool:
+        if IS_LINUX:
+            from .linux.system import cloak as linux_cloak
+
+            return linux_cloak(hwnd, on)
         return False
 
     def set_click_through(hwnd: int, enabled: bool) -> None:
@@ -318,6 +336,13 @@ else:
                 from .mac.system import activate as mac_activate
 
                 return mac_activate(hwnd)
+            except Exception:
+                return False
+        if IS_LINUX and hwnd:
+            try:
+                from .linux.system import activate as linux_activate
+
+                return linux_activate(hwnd)
             except Exception:
                 return False
         return False
@@ -369,6 +394,10 @@ def register_own_window(hwnd: int) -> None:
         from .mac.system import register_window
 
         register_window(hwnd)
+    elif sys.platform.startswith("linux"):
+        from .linux.system import register_window as linux_register
+
+        linux_register(hwnd)
 
 
 @contextmanager

@@ -192,7 +192,7 @@ class Executor:
     def ui_available(self) -> bool:
         return self.ui_enabled and self.inspector.available
 
-    def ui_snapshot(self, query: str = "", limit: int = 120) -> str:
+    def ui_snapshot(self, query: str = "", limit: int = 120, include_text: bool = False) -> str:
         """List the active window's elements in screenshot coordinates ("" if unavailable)."""
         if not self.ui_available:
             return ""
@@ -204,7 +204,8 @@ class Executor:
         geo = self._geo()
         m = geo.monitor
         t0 = time.perf_counter()
-        elements = self.inspector.snapshot(fg.hwnd, query=query, bounds=(m.left, m.top, m.right, m.bottom))
+        elements = self.inspector.snapshot(fg.hwnd, query=query, include_text=include_text,
+                                           bounds=(m.left, m.top, m.right, m.bottom))
         self.last_ui_s = time.perf_counter() - t0
         if not elements:
             return f"(No {'matching ' if query else ''}UI elements found in {fg.describe()}.)"

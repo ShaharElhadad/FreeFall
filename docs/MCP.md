@@ -14,6 +14,14 @@ without moving your mouse.
   [latest release](https://github.com/ShaharElhadad/FreeFall/releases/latest). It puts
   `freefall-mcp` on your PATH (open a new terminal afterwards).
 - **From source:** `pip install -e .` in a clone, which also installs `freefall-mcp`.
+- **Linux (X11, early version):** `pip install -e .` in a clone, plus `xclip` for the clipboard
+  (`sudo apt install xclip`). Use an X11 session ("GNOME on Xorg" or your desktop's X11 option at the
+  login screen): on Wayland FreeFall only reaches X11 apps. Apps are read through AT-SPI, the desktop's
+  accessibility bus, which GTK, Qt, Firefox and LibreOffice support; start Chrome after FreeFall has run
+  once (or with `--force-renderer-accessibility`) so it exposes its pages.
+  `freefall-mcp --check` says whether everything is reachable.
+- **macOS (early version):** `pip install -e .` in a clone, then allow Accessibility and Screen Recording
+  for your terminal or agent in System Settings, Privacy & Security.
 
 Check it: `freefall-mcp --help`.
 
