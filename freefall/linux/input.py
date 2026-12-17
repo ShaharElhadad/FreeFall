@@ -57,9 +57,11 @@ class LinuxInputDriver(InputDriver):
     def _fake(self, kind, detail, **kw) -> None:
         from Xlib.ext import xtest
 
+        x11.mark_injected()  # before the event exists, so the listener never mistakes it for the user's
         xtest.fake_input(self.d, kind, detail, **kw)
 
     def _sync(self) -> None:
+        x11.mark_injected()
         self.d.sync()
         x11.mark_injected()
 
@@ -162,6 +164,8 @@ class LinuxInputDriver(InputDriver):
             code = self._keycode(keysym)[0] if keysym else 0
             if not code:
                 raise ValueError(f"no key for {name!r} on this keyboard layout")
+            # mark it first: the input listener can see the key before sync() returns
+            x11.mark_injected(escape=name == "escape")
             self._fake(X.KeyPress if down else X.KeyRelease, code)
             self.d.sync()
             x11.mark_injected(escape=name == "escape")

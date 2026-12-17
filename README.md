@@ -7,6 +7,8 @@
 
 # FreeFall: eyes and hands on your computer for any AI agent
 
+**Windows · macOS · Linux**
+
 FreeFall lets an AI agent see your screen and use your apps: it reads windows and web pages,
 clicks, types, scrolls and switches apps, while you watch and can stop it with `Esc` at any moment.
 Connect it to **Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI or an agent you build**
@@ -24,7 +26,7 @@ over MCP, with no API key of its own, or talk to it directly with your voice.
 | **An agent you are building** | Tell Claude Code or Codex in its project: *"Connect the FreeFall MCP server to the AI agent in this project. Run `freefall-mcp prompt` and follow what it prints."* |
 
 Download the installer from [Releases](https://github.com/ShaharElhadad/FreeFall/releases/latest).
-Windows 10/11; macOS and Linux (X11) in early versions. Details: [docs/MCP.md](docs/MCP.md).
+Works on **Windows 10/11, macOS and Linux (X11)**; macOS and Linux are newer and still being tested on more machines. Details: [docs/MCP.md](docs/MCP.md).
 
 [![CI](https://github.com/ShaharElhadad/FreeFall/actions/workflows/windows.yml/badge.svg)](https://github.com/ShaharElhadad/FreeFall/actions/workflows/windows.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)

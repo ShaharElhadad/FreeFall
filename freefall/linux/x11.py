@@ -44,7 +44,7 @@ def mark_injected(escape: bool = False) -> None:
     global _last_injected, _expected_escape_until
     _last_injected = time.monotonic()
     if escape:
-        _expected_escape_until = _last_injected + 0.5
+        _expected_escape_until = max(_expected_escape_until, _last_injected + 0.5)
 
 
 def recently_injected(window: float = 0.12) -> bool:
