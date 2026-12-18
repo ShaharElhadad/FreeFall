@@ -97,3 +97,27 @@ def test_a_correction_goes_into_the_running_request(fake_claude):
         assert cmd[cmd.index("--setting-sources") + 1] == "project,local"  # the user's hooks stay out
     finally:
         brain.close()
+
+
+def test_spoken_request_starts_on_the_first_words():
+    """With Claude Code the bar does not wait for the end of the sentence: the first words
+    start the work, the growing sentence follows, then the whole request."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("PySide6")
+    from freefall.app import Controller
+    from freefall.claude_brain import LIVE_DONE, LIVE_MORE, LIVE_START
+
+    sent = []
+    brain = SimpleNamespace(busy=True, correct=lambda t, prefix="": sent.append(("more", t)))
+    f = SimpleNamespace(_live_text="", _live_at=0.0, _live_seen=0.0, LIVE_MIN_WORDS=3, LIVE_EVERY_S=0.0,
+                        _needs_key=lambda: False, glow=SimpleNamespace(clear_marks=lambda: None),
+                        _give_focus_back=lambda: None, brain=None,
+                        _cc_submit=lambda t: sent.append(("start", t)), _claude=lambda: brain)
+    Controller._live_partial(f, "open")  # too few words yet
+    assert sent == []
+    Controller._live_partial(f, "open youtube and")
+    Controller._live_partial(f, "open youtube and play pink floyd")
+    assert sent == [("start", LIVE_START + "open youtube and"),
+                    ("more", LIVE_MORE + "open youtube and play pink floyd")]
+    assert f._live_text and LIVE_DONE

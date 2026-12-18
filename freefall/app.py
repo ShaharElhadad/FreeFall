@@ -72,6 +72,8 @@ class Controller(QObject):
         self.session.describe = describe
         self.executor.ui_enabled = settings.ui_automation
         self.voice: Optional[VoiceListener] = None
+        self._live_text, self._live_at = "", 0.0  # a spoken request already sent while the user speaks
+        self._live_seen = 0.0
         self.speaker = Speaker(on_busy=self._on_speaking_reply, on_error=self.log_error)
         self._configure_speaker()
         self.hooks = Hooks(
@@ -384,13 +386,49 @@ class Controller(QObject):
         threading.Thread(target=work, name="freefall-speech-model", daemon=True).start()
 
     def _on_heard_partial(self, text: str) -> None:
-        """Words appear in the bar while the user is still speaking."""
+        """Words appear in the bar while the user is still speaking; with Claude Code the work
+        starts on them at once, without waiting for the user to finish."""
         if not self.overlay.isVisible():
             return
         if self.session.busy:
             self.overlay.input.setPlaceholderText(text[-120:])
         else:
             self.overlay.show_listening(text)
+        if self.settings.act_while_speaking and self._use_claude_code():
+            self._live_partial(text)
+
+    LIVE_MIN_WORDS = 3  # enough words to start on
+    LIVE_EVERY_S = 1.2  # how often the growing sentence goes to Claude Code
+
+    def _live_partial(self, text: str) -> None:
+        import time as _time
+
+        text = text.strip()
+        now = _time.monotonic()
+        if self._live_text and now - self._live_seen > 4.0:
+            self._live_text = ""  # a new sentence (the last one ended without a final transcript)
+        self._live_seen = now
+        if len(text.split()) < self.LIVE_MIN_WORDS or text == self._live_text:
+            return
+        if self._live_text and now - self._live_at < self.LIVE_EVERY_S:
+            return
+        first = not self._live_text
+        self._live_text, self._live_at = text, now
+        if first:
+            if self._needs_key():
+                return
+            self.glow.clear_marks()
+            self._give_focus_back()
+            from .claude_brain import LIVE_START
+
+            if self.brain is not None and self.brain.busy:
+                self.brain.correct(LIVE_START + text)
+            else:
+                self._cc_submit(LIVE_START + text)
+        else:
+            from .claude_brain import LIVE_MORE
+
+            self._claude().correct(LIVE_MORE + text, prefix="")
 
     def _on_heard(self, text: str) -> None:
         if not self.overlay.isVisible():
@@ -403,6 +441,16 @@ class Controller(QObject):
             self.overlay.show_listening(text)
         self._give_focus_back()  # spoken, too: the keys go to the user's app, not to the bar
         if self._use_claude_code():
+            import time as _time
+
+            started = bool(self._live_text) and _time.monotonic() - self._live_seen < 6.0
+            self._live_text = ""
+            if started:  # the work already started on the first words: now the whole sentence
+                from .claude_brain import LIVE_DONE
+
+                self.overlay.show_user(text)
+                self._claude().correct(LIVE_DONE + text, prefix="")
+                return
             if self.brain is not None and self.brain.busy:
                 # said while it works: a live correction, taken at its next step (nothing restarts)
                 self.overlay.show_user(text)

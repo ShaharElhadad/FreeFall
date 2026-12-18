@@ -65,6 +65,7 @@ class Settings:
     local_whisper_model: str = "large-v3-turbo"  # faster-whisper model (or a Hugging Face id)
     language: str = ""  # ISO code such as "he" or "en"; empty = auto-detect
     listen_while_working: bool = True  # speak to interrupt and redirect
+    act_while_speaking: bool = True  # with Claude Code: start on the first words, don't wait for the end
     speak_replies: bool = False  # read the final answer aloud
     tts_engine: str = "auto"  # "auto" (ElevenLabs when a key is set) | "elevenlabs" | "windows"
     elevenlabs_stt_model: str = "scribe_v3"
