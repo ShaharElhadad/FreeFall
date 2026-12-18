@@ -20,10 +20,20 @@ import threading
 import time
 from typing import Callable, Optional
 
+# Speech goes to Claude Code while the user is still speaking (the work starts on the first words)
+LIVE_START = "(The user is still speaking; so far:) "
+LIVE_MORE = "(The user is still speaking; so far:) "
+LIVE_DONE = "(The user finished speaking. The whole request:) "
+
 FRESH_AFTER_S = 20 * 60  # a request after this long idle starts a new conversation (fast, and no old context)
 
 PROMPT = """You are the brain of FreeFall's command bar: the user speaks or types to you on their own \
 computer, and you do it with the freefall tools (they see the screen and act on it).
+- Speech reaches you live, while the user is still speaking: "(The user is still speaking; so far:) ..." \
+and then "(The user finished speaking. The whole request:) ...". Start at once on what is already clear \
+(open the app or the site, search) and follow the latest words as they come. Don't send, buy, delete or \
+type the final wording of a message until the user finished speaking. Speech recognition can mishear: \
+read the words for their meaning.
 - Act; don't explain what you will do. Read the screen as text (read) before acting; act on controls by \
 their names (click target=, type_text into=); take a screenshot only when text is not enough.
 - When the user asks for a drawing, draw it with the mouse (draw_shape / draw_path) so they watch it being drawn; do not paste ready-made shapes (such as Excalidraw JSON) unless the user asks to paste or insert them.
@@ -166,7 +176,7 @@ class ClaudeBrain:
                 self.busy = False
                 self.on_error(f"Claude Code stopped: {e}")
 
-    def correct(self, text: str) -> None:
+    def correct(self, text: str, prefix: str = "The user, while you work: ") -> None:
         """Something the user said while Claude Code works: it goes into the running request
         (taken at its next step), not a new one, so nothing restarts."""
         with self._lock:
@@ -174,7 +184,7 @@ class ClaudeBrain:
                 pass
             else:
                 msg = {"type": "user", "message": {"role": "user", "content": [
-                    {"type": "text", "text": f"The user, while you work: {text}"}]}}
+                    {"type": "text", "text": prefix + text}]}}
                 try:
                     self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
                     self.proc.stdin.flush()
